@@ -1,91 +1,184 @@
-# kingdee — 金蝶 K3 Cloud 运维脚本与领域技能工作台
+# kingdee
 
-本仓库使用 Bun + JavaScript/TypeScript 调用金蝶 K3 Cloud WebAPI，并在明确授权的范围内执行数据库只读诊断、生产与工序核对、库存/基础资料处理和外发对账。仓库采用**公开方法论层 + 本地私有数据层**双层架构：通用工具与 8 个领域技能（`.agents/skills/`）随 Git 公开维护；连接凭据（`k3cloud.local.json`）、公司特定业务档案（`.agents/private/`）与历史个案脚本（`scripts/cases/`）仅保存在本地环境（`.gitignore` 忽略）。
+> 面向 **金蝶 K3 Cloud（星空）** 的 **AI Agent 领域技能工作台** 与 **Bun 运维工具集**。
 
-仓库连接真实账套。任何涉及写入、删除、反审核、提交或审核的操作，都必须先读取当前数据、确认业务范围，再执行预览和结果复核。完整硬性规则见 `AGENTS.md`。
+![Runtime](https://img.shields.io/badge/Runtime-Bun-f9f1e1?logo=bun&logoColor=000)
+![Target](https://img.shields.io/badge/ERP-Kingdee%20K3%20Cloud-1f6feb)
+![Architecture](https://img.shields.io/badge/Architecture-Agent%20Skills%20%2B%20Dual--Layer-2da44e)
+![Safety](https://img.shields.io/badge/Safety-Dry--Run%20%26%20Client%20Guard-d97706)
+
+`kingdee` 将金蝶 K3 Cloud 复杂的表单字段、业务状态机、跨单据链路与运维避坑经验，沉淀为结构化的 **Agent Skills**（`.agents/skills/`）和可复用的 **Bun CLI 工具**。配合客户端硬安全护栏与默认 `dry-run` 机制，让 AI 编程助手（Claude Code、Cursor、Codex、Antigravity 等）和工程师都能**安全、可审计、可复核**地对接真实账套。
+
+---
+
+## 核心特性
+
+- **Agent-First 领域技能体系**：内置 8 大领域技能（`SKILL.md` + `references/`），覆盖通用查单、物料/BOM、生产工序、采购委外、销售库存、财务对账、系统运维与技能合规审计。
+- **客户端硬安全护栏**：对财务应付单（`AP_PAYABLE`）的提交/审核在客户端层硬拦截；所有写入工具默认 `dry-run`，显式 `--apply` 才执行；禁止擅自用 SQL 修改正式业务单据。
+- **公开方法论 + 私有数据双层架构**：通用工具、表单字典与排障方法论随 Git 公开维护；账套凭据、企业专属业务档案与个案脚本严格隔离在本地 `.gitignore` 层。
+- **开箱即用的 Bun 工具链**：内置内/外网自动直连与免代理处理、统一表单/状态常量字典（`lib/k3/`）和 15 个开箱即用的运维命令。
+
+---
+
+## 架构与安全护栏
+
+```mermaid
+flowchart TB
+    User["工程师 / AI Agent"] --> Rules["AGENTS.md 硬规则"]
+    User --> Skills["公开层: .agents/skills/ (8 大领域技能)"]
+    User -. 本地可选 .-> Private["私有层: .agents/private/ & scripts/cases/ (.gitignore)"]
+
+    Rules --> CLI["lib/k3/ & scripts/tools/ (默认 dry-run, 显式 --apply)"]
+    Skills --> CLI
+
+    CLI --> Guard["k3cloud.js 客户端安全层<br/>• AP_PAYABLE 财务应付禁 Submit/Audit<br/>• 内网直连自动绕过系统代理"]
+    Guard --> WebAPI[("金蝶 K3 Cloud WebAPI")]
+    CLI -. 只读取证 .-> SQL[("SQL Server 只读诊断")]
+```
+
+### 安全边界速览
+
+本仓库面向真实业务账套，所有操作必须遵守 [AGENTS.md](AGENTS.md) 中的硬性规则：
+
+1. **财务应付只存草稿**：`AP_PAYABLE` 按实时 `FSETACCOUNTTYPE` 区分——类型 `3`（财务应付）仅允许 `Save` 草稿，客户端层硬拦截 `Submit`、`Audit` 及工作流操作；仅类型 `2`（暂估应付）可在明确授权下提交审核。
+2. **先查后写、默认干跑**：所有写操作工具默认只输出预览（dry-run），仅显式传入 `--apply` 才执行写入，且写入后必须重新查询复核。
+3. **禁止擅自 SQL 写入**：SQL 仅用于只读取证，禁止对正式业务表执行 `INSERT` / `UPDATE` / `DELETE`（极少数明确授权的例外及约束详见 [AGENTS.md](AGENTS.md)）。
+
+---
+
+## 与 AI Agent 协作
+
+只要你的 AI 工具支持读取仓库根目录的 `AGENTS.md` 与 `.agents/skills/`（如 Claude Code、Cursor、Codex、Antigravity 等），配置好本地凭据后即可直接用自然语言驱动任务。Agent 会自动按技能路由、先查实时状态、输出影响预览，经你确认后再执行。
+
+| 典型场景 | 你可以这样对 Agent 说 | Agent 会自动执行 |
+| --- | --- | --- |
+| **跨表单查单** | “查一下 `MO260428041` 的当前状态和关联的工序计划、汇报单” | 路由 `kingdee-k3cloud` / `kingdee-production`，调用只读查询并按 `FID`/`FEntryID` 去重汇总 |
+| **阻塞排障** | “这张生产订单为什么无法反审核？帮我定位阻塞的下游单据” | 依据生产订单状态机与工序链路逐层取证，列出阻塞原因与已验证事实 |
+| **受控写操作** | “帮我预览解冻客户 `C001` 会改哪些字段，先不要真正执行” | 路由 `kingdee-sales-inventory`，先运行 dry-run 核对唯一对象与前值，等待你的 `--apply` 授权 |
+| **财务核对** | “核对这批应付单的 `FSETACCOUNTTYPE`，区分暂估应付和财务应付” | 路由 `kingdee-finance`，实时查询并严格受客户端安全护栏保护 |
+
+> 提示：你可以在本地 `.agents/private/<skill>/` 沉淀自己公司的专属物料规则、对账口径或未脱敏案例（已被 `.gitignore` 忽略），Agent 在排障时会结合公开方法论与你的私有上下文一起工作。
+
+---
 
 ## 快速开始
 
-运行环境需要 Bun、能够访问金蝶内网或外网地址的网络，以及已有的项目访问权限。凭据保存在本地未跟踪的 `k3cloud.local.json`（参考 `k3cloud.local.example.json`），不写入 README、示例和运行输出；具体约定见 `.agents/skills/kingdee-k3cloud/references/system/project-conventions.md`。
+### 1. 环境准备
+
+- 安装 [Bun](https://bun.sh/)
+- 具备可访问目标金蝶 K3 Cloud WebAPI 的网络环境与有效账套账号
+
+### 2. 安装与初始化配置
 
 ```bash
+git clone https://github.com/Mou7s/kingdee.git
+cd kingdee
 bun install
-cp k3cloud.local.example.json k3cloud.local.json   # 首次初始化本地凭据（已配置可跳过）
-bun run test:safety
-bun run login
-bun run search-bill -- MO260428041
+cp k3cloud.local.example.json k3cloud.local.json
 ```
 
-`login` 只验证连接和登录；`search-bill` 是只读查单。首次接触一个单据或业务问题时，先用查询和 dry-run 确认目标，不要直接加 `--apply`。
+编辑 `k3cloud.local.json`（已被 `.gitignore` 忽略，**切勿提交到 Git**），填入你的账套连接信息：
 
-## 稳定入口
-
-下面的命令由 `package.json` 暴露，是优先使用的稳定入口：
-
-| 命令 | 用途 | 默认行为 |
+| 配置分组 | 字段 | 说明 |
 | --- | --- | --- |
-| `bun run login` | 登录金蝶并验证连接 | 不修改业务数据 |
+| **WebAPI 连接（必填）** | `K3_BASE_URL`、`K3_BASE_URL_INTRANET`、`K3_DBID`、`K3_USERNAME`、`K3_PASSWORD` | 金蝶外网/内网服务地址（模块加载时会自动将内网主机加入 `NO_PROXY`）、账套 ID、用户名与密码 |
+| **SQL 诊断（启动校验非空）** | `K3_DB_HOST`、`K3_DB_USER`、`K3_DB_PASS`、`K3_DB_NAME`、`K3_SQLCMD_HOST`、`K3_FS_DB` | 用于数据库只读排查、补丁核验与备份巡检；**若仅使用 WebAPI**，可先填入任意非空占位值（如 `"unused"`）以通过启动配置检查 |
+| **可选项** | `K3_LCID`、`WFS_DB_*` | 语言代码（默认 `2052`）；外部 MySQL 扩展库连接参数（仅特定对账/扩展场景需要） |
+
+### 3. 验证连接与安全护栏
+
+```bash
+bun run test:safety                  # 1. 本地验证 AP_PAYABLE 客户端安全拦截（不连真实账套）
+bun run login                        # 2. 验证金蝶 WebAPI 登录与连通性（只读）
+bun run search-bill -- MO260428041   # 3. 跨表单只读查单示例
+```
+
+---
+
+## CLI 工具速查
+
+所有稳定入口均通过 `package.json` 暴露。标有 **dry-run** 的命令默认仅预览影响范围，需显式追加 `--apply` 才会真正执行写入。
+
+### 连接、查单与自检
+
+| 命令 | 说明 | 默认模式 |
+| --- | --- | --- |
+| `bun run login` | 登录金蝶并验证 WebAPI 连通性 | 只读 |
 | `bun run search-bill -- <关键词>` | 跨采购、应付、生产、工序、销售、库存等表单查单 | 只读 |
-| `bun run delete-sfc -- <生产订单号>` | 预览/删除指定生产订单下的工序计划 | dry-run（`--apply` 才删除） |
-| `bun run unfreeze-customer -- <客户编码>` | 预览/执行客户解冻更新 | dry-run（`--apply` 才写入） |
-| `bun run uncancel-report -- <工序汇报单号>` | 预览/执行工序汇报单反作废（`UnCancel`，B→A，不改单据状态） | dry-run（`--apply` 才写入） |
-| `bun run auto-lock-dn` | 预览/执行发货通知单自动锁库 | dry-run（`--apply` 才锁库） |
+| `bun run test:safety` | 校验 `AP_PAYABLE` 客户端安全拦截 | 本地测试 |
+
+### 生产与工序
+
+| 命令 | 说明 | 默认模式 |
+| --- | --- | --- |
+| `bun run delete-sfc -- <生产订单号>` | 预览/删除指定生产订单下的工序计划 | dry-run（`--apply` 执行） |
+| `bun run uncancel-report -- <工序汇报单号>` | 预览/执行工序汇报单反作废（`UnCancel`，`B→A`） | dry-run（`--apply` 执行） |
+
+### 销售、库存与客户
+
+| 命令 | 说明 | 默认模式 |
+| --- | --- | --- |
+| `bun run auto-lock-dn` | 预览/执行发货通知单自动锁库 | dry-run（`--apply` 执行） |
+| `bun run unfreeze-customer -- <客户编码>` | 预览/执行客户解冻更新 | dry-run（`--apply` 执行） |
+
+### 用户权限与系统运维
+
+| 命令 | 说明 | 默认模式 |
+| --- | --- | --- |
 | `bun run list-employees` | 查询员工主数据列表 | 只读 |
-| `bun run create-employee` | 预览/新增员工主数据（`BD_Empinfo`） | dry-run（`--apply` 才写入） |
-| `bun run rebind-user-link` | 预览/执行金蝶用户与员工联系对象重绑 | dry-run（`--apply` 才写入） |
-| `bun run rename-user-display` | 预览/修改金蝶用户显示名称与部门 | dry-run（`--apply` 才写入） |
-| `bun run check-patch` | 打补丁前采集版本/补丁记录/单据量基线，存 `output/patch_baseline_*.json` | 只读 |
+| `bun run create-employee` | 预览/新增员工主数据（`BD_Empinfo`） | dry-run（`--apply` 执行） |
+| `bun run rebind-user-link` | 预览/执行金蝶用户与员工联系对象重绑 | dry-run（`--apply` 执行） |
+| `bun run rename-user-display` | 预览/修改金蝶用户显示名称与部门 | dry-run（`--apply` 执行） |
+| `bun run check-patch` | 打补丁前采集版本/补丁记录/单据量基线至 `output/` | 只读 |
 | `bun run verify-patch` | 打补丁后与基线对比，逐项判定补丁是否生效 | 只读 |
-| `bun run backup-foshan` | 查看/创建分厂账套的每日备份作业（含保留 15 天清理） | dry-run（`--apply` 才创建） |
-| `bun run optimize-backup` | 查看/执行备份体系优化（压缩、清理频率、system 库备份、备份体检作业） | dry-run（`--apply` 才执行） |
-| `bun run test:safety` | 校验 `AP_PAYABLE` 的客户端安全拦截 | 本地测试 |
+| `bun run backup-foshan` | 查看/创建分厂账套每日备份作业（含 15 天保留清理） | dry-run（`--apply` 执行） |
+| `bun run optimize-backup` | 查看/执行备份体系优化（压缩、清理、system 库与体检） | dry-run（`--apply` 执行） |
 
-`scripts/tools/` 保存可重复使用的工具；固定单号、固定期间和历史修复脚本归入 `scripts/cases/`。目录归类不代表脚本已经通过业务安全验证。使用前先阅读脚本头部、确认目标单据和写入方式；带有固定单号、SQL `UPDATE/INSERT/DELETE` 或无 dry-run 的脚本，按个案工具处理。
+---
 
-## 安全边界
+## 领域技能与参考导航
 
-- `AP_PAYABLE` 共用表单按实时 `FSETACCOUNTTYPE` 区分：类型 `3` 财务应付单只能通过 `Save` 保存为草稿，禁止 `Submit`、`Audit`、启动工作流或执行同类提交审核操作（由用户在金蝶前端复核后处理）；类型 `2` 暂估应付可在明确授权范围内处理，未知或混合类型禁止提交审核。`k3cloud.js` 已在客户端层拦截相关请求。
-- 写操作工具默认 dry-run，只有显式 `--apply` 才进入执行分支；`--apply` 不是业务授权的替代品。
-- 对正式业务单据不得擅自用 SQL 修改、插入或物理删除（`AGENTS.md` 明确限定的客户解冻四字段例外除外）。SQL 查询可用于取证；其他 SQL 写入仅能在明确的、逐案授权的历史脏数据处理场景中进行，并须记录范围、前值、后值和复核结果。
-- 不根据单据号、物料名称或历史案例臆造固定的物料转换、仓位、仓库、供应商或数量映射。业务规则有分歧时，先取得业务确认和可审计的原因。
+仓库的知识库统一沉淀在 `.agents/skills/` 下，按领域拆分为 8 个技能模块，每个技能均采用 `SKILL.md`（入口骨架）+ `references/`（详细 SOP 与字段参考）的一层可达结构：
 
-## 推荐处理顺序
+| 领域技能 | 覆盖场景 | 常用参考与 SOP |
+| --- | --- | --- |
+| **[kingdee-k3cloud](.agents/skills/kingdee-k3cloud/SKILL.md)** | 连接验证、通用查单、表单字段与操作元数据发现 | [项目约定](.agents/skills/kingdee-k3cloud/references/system/project-conventions.md) · [结构与命令地图](.agents/skills/kingdee-k3cloud/references/system/project-map.md) · [常用表单 ID](.agents/skills/kingdee-k3cloud/references/system/k3cloud-form-ids.md) · [常用字段参考](.agents/skills/kingdee-k3cloud/references/system/k3cloud-fields-reference.md) · [通用查单](.agents/skills/kingdee-k3cloud/references/system/search-bill.md) |
+| **[kingdee-materials-bom](.agents/skills/kingdee-materials-bom/SKILL.md)** | 建料、改料、晶圆蓝膜配对与 BOM 完整性核对 | [BOM 用量修改与批量更新](.agents/skills/kingdee-materials-bom/references/materials/bom-usage-and-batch-update.md) · [BOM 反审核与删除](.agents/skills/kingdee-materials-bom/references/materials/bom-unaudit-and-delete.md) |
+| **[kingdee-production](.agents/skills/kingdee-production/SKILL.md)** | 生产订单、工序计划、工序汇报及转移全链路排查 | [删除工序计划](.agents/skills/kingdee-production/references/production/delete-sfc-plan.md) · [生产订单状态机与反审核](.agents/skills/kingdee-production/references/production/mo-status-machine-and-reverse-audit.md) · [工序超报控制规格](.agents/skills/kingdee-production/references/production/operation-report-over-rate-control.md) |
+| **[kingdee-procurement](.agents/skills/kingdee-procurement/SKILL.md)** | 采购、委外、受托加工业务辨别与收退料处理 | 见技能内 `references/` |
+| **[kingdee-sales-inventory](.agents/skills/kingdee-sales-inventory/SKILL.md)** | 销售链、锁库、库存维度、调拨、客户迁移与解冻 | [客户解冻](.agents/skills/kingdee-sales-inventory/references/customers/customer-unfreeze-by-name.md) · [负库存处理 SOP](.agents/skills/kingdee-sales-inventory/references/inventory-sales/negative-stock-sop.md) |
+| **[kingdee-finance](.agents/skills/kingdee-finance/SKILL.md)** | 应收应付、外发对账、跨月调价、核销与期间成本 | 见技能内 `references/` |
+| **[kingdee-system-admin](.agents/skills/kingdee-system-admin/SKILL.md)** | 用户权限、数据范围、补丁升级、SQL 备份与二开 | [预置基础资料 1 修改](.agents/skills/kingdee-system-admin/references/system/prebase-data-one-query-update.md) · [企业版 V9.0 补丁升级清单](.agents/skills/kingdee-system-admin/references/system/k3cloud-patch-v9-upgrade.md) |
+| **[kingdee-skill-maintenance](.agents/skills/kingdee-skill-maintenance/SKILL.md)** | 技能职责整理、参考归属、跨技能引用与选路审计 | 见技能内 `references/` |
 
-1. 明确单号/物料/供应商/仓库/期间、预期结果和实际物料流向。
-2. 通过 WebAPI 和必要的数据库只读查询获取当前状态；字段不确定时先查金蝶元数据和代码库参考，不猜字段名。
-3. 对查询结果按 `FID`、`FEntryID` 等真实主键去重，检查单据状态、上下游关联、数量、金额和供应商等约束。
-4. 先运行 dry-run，审阅将要影响的精确对象；确认授权后才执行写入。
-5. 执行后重新查询 WebAPI/数据库，核对状态和数量，保存必要的输出证据，并说明仍未验证的部分。
+---
 
-## 目录
+## 二次开发与目录结构
+
+### 仓库结构（公开层 vs 本地私有层）
 
 ```text
-k3cloud.js / k3_utils.js  # 根级兼容入口与既有辅助模块
-lib/k3/                                       # 新脚本优先使用的统一导出、表单和状态常量
-scripts/tools/                                # 可重复使用的 CLI 与辅助工具（纳入 Git）
-scripts/tests/                                # 本地测试（不连接真实账套，纳入 Git）
-scripts/cases/                                # 固定对象、固定期间与历史修复脚本（本地保留，不纳入 Git）
-scripts/bun_test/                             # 旧环境历史脚本，按需保留（本地保留，不纳入 Git）
-scripts/scratch/YYYY-MM/                      # 一次性探测及临时产物（本地保留，不纳入 Git）
-.agents/skills/                               # 公开 Agent 技能：SKILL.md 骨架 + 通用 references/（纳入 Git）
-.agents/private/                              # 本地私有业务档案、晶圆配对模式与原始案例（本地保留，不纳入 Git）
-input/                                        # 对账等外部输入（本地保留，不纳入 Git）
-output/                                       # 运行结果、备份和导出工件（本地保留，不纳入 Git）
-output/archive/                               # 原 tmp/、outputs/ 的保留证据（本地保留，不纳入 Git）
+├── AGENTS.md                 # Agent 与开发者必须遵守的安全、调查与沉淀硬规则
+├── k3cloud.js / k3_utils.js  # K3 Cloud WebAPI 客户端（含安全拦截）与基础工具
+├── lib/k3/                   # 统一导出入口、表单 ID（FORMS）与状态常量（DOC_STATUS 等）
+├── scripts/
+│   ├── tools/                # 可复用的通用 CLI 与审计工具（纳入 Git）
+│   ├── tests/                # 本地单元测试，不连真实账套（纳入 Git）
+│   ├── cases/                # 固定单号/期间的历史修复脚本（本地私有，.gitignore）
+│   └── scratch/YYYY-MM/      # 一次性探测脚本与临时产物（本地私有，.gitignore）
+├── .agents/
+│   ├── skills/               # 公开领域技能与通用参考文档（纳入 Git）
+│   └── private/              # 公司专属业务档案与未脱敏案例（本地私有，.gitignore）
+├── k3cloud.local.json        # 本地账套凭据（本地私有，.gitignore）
+└── input/ & output/          # 对账输入、运行结果与导出工件（本地私有，.gitignore）
 ```
 
-新逻辑应尽量沉淀到 `lib/k3/` 或可复用的 `scripts/tools/`；一次性探测放入按月归档的 `scripts/scratch/YYYY-MM/`，不要把临时脚本和原始敏感数据堆在仓库根目录。
+### 编写新脚本
 
-## 新脚本示例
-
-位于 `scripts/tools/` 的脚本使用相对路径导入统一入口：
+在 `scripts/tools/` 中编写新脚本时，优先从 `lib/k3/index.js` 导入客户端、表单常量和转义工具，避免重复手写 `FormId` 或手动拼接未转义的过滤条件：
 
 ```js
-import {
-  K3CloudWebAPI,
-  FORMS,
-  escapeK3,
-} from "../../lib/k3/index.js";
+import { K3CloudWebAPI, FORMS, DOC_STATUS_SHORT, escapeK3 } from "../../lib/k3/index.js";
 
 const api = new K3CloudWebAPI();
 await api.login();
@@ -96,59 +189,26 @@ const rows = await api.executeBillQuery(
   "FID,FBillNo,FDocumentStatus",
   `FBillNo='${escapeK3(billNo)}'`,
 );
-console.log(rows);
+
+console.log(rows.map((r) => ({ ...r, statusLabel: DOC_STATUS_SHORT[r.FDocumentStatus] })));
 ```
 
-优先使用 `FORMS`、`DOC_STATUS`/`DOC_STATUS_SHORT`、`OPER_STATUS` 和 `escapeK3`，不要在新代码中重复手写已登记的表单 ID、状态映射或过滤值转义逻辑。
+---
 
-## 技能与参考索引
+## 本地检查与技能审计
 
-项目约定、字段手册、操作流程和案例统一保存在 `.agents/skills/`，由技能入口按需读取；本地专属配对模式与未脱敏档案保存在 `.agents/private/`（含各领域 `INDEX.md`，不纳入 Git）。
-
-### 1. 核心规则与系统字典
-
-- [AGENTS.md](AGENTS.md)：Agent 和开发者必须遵守的安全、调查、写入和复核硬规则
-- [项目约定与优化决策](.agents/skills/kingdee-k3cloud/references/system/project-conventions.md)：公开/私有双层架构、目录、脚本晋升和既有兼容约定
-- [项目结构与命令地图](.agents/skills/kingdee-k3cloud/references/system/project-map.md)：仓库目录树、`package.json` 脚本与客户端接口速查
-- [常用表单 ID](.agents/skills/kingdee-k3cloud/references/system/k3cloud-form-ids.md)：K3 Cloud 业务对象 `FormId` 字典
-- [常用字段参考](.agents/skills/kingdee-k3cloud/references/system/k3cloud-fields-reference.md)：已验证字段、子实体键及应付单限制
-
-### 2. 八大领域技能入口（SKILL.md）
-
-- [共用查询与连接](.agents/skills/kingdee-k3cloud/SKILL.md)：连接验证、通用查单、表单字段与操作元数据发现
-- [物料与 BOM](.agents/skills/kingdee-materials-bom/SKILL.md)：建料、改料、晶圆蓝膜配对与 BOM 完整性核对
-- [生产与工序](.agents/skills/kingdee-production/SKILL.md)：生产订单、工序计划、工序汇报及转移全链路排查
-- [采购与委外](.agents/skills/kingdee-procurement/SKILL.md)：采购、委外、受托加工辨别及收退料处理
-- [销售、库存与客户](.agents/skills/kingdee-sales-inventory/SKILL.md)：销售链、锁库、库存维度、调拨、客户编码迁移与客户解冻
-- [财务、对账与成本](.agents/skills/kingdee-finance/SKILL.md)：应收应付、外发对账、跨月调价、核销与期间成本取数
-- [系统、权限与运维](.agents/skills/kingdee-system-admin/SKILL.md)：用户权限、数据范围、补丁升级、SQL 备份与二开接管
-- [技能维护与合规审计](.agents/skills/kingdee-skill-maintenance/SKILL.md)：技能职责整理、参考归属、跨技能引用与本地选路验证
-
-### 3. 高频操作 SOP 与人工执行单快捷入口
-
-- [通用查单](.agents/skills/kingdee-k3cloud/references/system/search-bill.md)
-- [删除工序计划](.agents/skills/kingdee-production/references/production/delete-sfc-plan.md)
-- [生产订单状态机与反审核](.agents/skills/kingdee-production/references/production/mo-status-machine-and-reverse-audit.md)
-- [工序超报控制规格](.agents/skills/kingdee-production/references/production/operation-report-over-rate-control.md)
-- [BOM 用量修改与批量更新](.agents/skills/kingdee-materials-bom/references/materials/bom-usage-and-batch-update.md)
-- [BOM 反审核与删除](.agents/skills/kingdee-materials-bom/references/materials/bom-unaudit-and-delete.md)
-- [客户解冻（按名称/编码）](.agents/skills/kingdee-sales-inventory/references/customers/customer-unfreeze-by-name.md)
-- [负库存处理 SOP](.agents/skills/kingdee-sales-inventory/references/inventory-sales/negative-stock-sop.md)
-- [预置基础资料1修改](.agents/skills/kingdee-system-admin/references/system/prebase-data-one-query-update.md)
-- [人工执行单：企业版 V9.0 补丁升级](.agents/skills/kingdee-system-admin/references/system/k3cloud-patch-v9-upgrade.md)　—— 2026-09-21 历史核查与现场清单；执行前刷新包、版本、备份及窗口
-
-金蝶字段、表单和操作语义以实际账套元数据及[官方 WebAPI 文档](https://openapi.open.kingdee.com/ApiDoc)为准；本仓库文档只记录已在项目中验证或明确约定的内容。
-
-## 本地检查
-
-修改脚本或文档后至少执行：
+提交代码或更新技能文档前，建议运行以下本地检查（均不连接真实账套）：
 
 ```bash
-bun run test:safety
-git diff --check
-# 改动技能后，先过合规审计（正文 ≤500 行、一层可达、长文档有目录、无孤儿）
-bun scripts/tools/audit_skill_routes.js
+bun run test:safety                         # 客户端 AP_PAYABLE 安全拦截测试
+git diff --check                            # 检查空白字符与格式问题
+bun scripts/tools/audit_skill_routes.js     # 技能合规与静态选路审计（≤500 行、一层可达、无失效引用）
 bun test ./scripts/tests/audit_skills.test.js
 ```
 
-涉及实时账套的变更，还必须补做执行后的查询复核；本地测试通过不代表生产数据已经正确。
+---
+
+## 参考资料
+
+- [AGENTS.md](AGENTS.md) — 完整安全红线、调查方法与技能沉淀规范
+- [金蝶 K3 Cloud 官方 WebAPI 文档](https://openapi.open.kingdee.com/ApiDoc) — 表单、字段与操作语义以实际账套元数据及官方文档为准

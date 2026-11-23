@@ -9,6 +9,8 @@
 - [五、任务 3：主控台双端发布（SBWB 4 项）与全部签入](#五任务-3主控台双端发布sbwb-4-项与全部签入)
 - [六、任务 4：权限补授、双通道验证与技能沉淀](#六任务-4权限补授双通道验证与技能沉淀)
 - [七、给另一台电脑 Agent 的即用开场指令（可复制发送）](#七给另一台电脑-agent-的即用开场指令可复制发送)
+- [八、2026-11-21 落地完成记录与 BOSIDE 实战踩坑总结](#八2026-11-21-落地完成记录与-boside-实战踩坑总结)
+- [九、2026-11-23 许可分级踩坑与标准对象扩展方案（方案 A）落地](#九2026-11-23-许可分级踩坑与标准对象扩展方案方案-a落地)
 
 > **用途**：供另一台已登录 BOSIDE 的电脑与 Computer Use Agent 仅通过 `git pull` 即直接接手完成《设备维修单》和《设备保养单》搭建、主控台发布、签入、权限补授及全链路验收。  
 > **安全约束**：本文件属于公开 Git 仓库内容，严格不含任何密码、Token、手机号、IP、主机名、真实数据库名、公司全称或员工个人姓名；另一台电脑本地仍需准备好未跟踪的 `k3cloud.local.json`。
@@ -241,3 +243,71 @@
 > 1. 在 BOSIDE 搭建并保存《设备维修单》（`ADKB_EquipRepair`）和《设备保养单》（`ADKB_EquipMaint`），绑定权限对象，发布 4 个主控台菜单（桌面端+浏览器双勾选）并签入（拖拽统一使用 `scripts/tools/boside_win32_drag.ps1` 并遵守单页签与防踩坑规则）；  
 > 2. 通过官方 WebAPI（使用 `K3_ADMIN_USERNAME` 登录，先 dry-run 后 `--apply`）给 `SBWB_ENGINEER`（`953117`）与 `ALL`（`100079`）补授两张新单据全量权限并刷新受影响 `SEC_User` 缓存（按交接文档第六节执行，或如有本机配套 `grant-eqm-*.js` 则直接补跑）；  
 > 3. 完成 SQL、WebAPI（`TK4377` 建/查/删单冒烟不留脏数据）验收，并更新 `.agents/skills/kingdee-k3cloud/references/system/k3cloud-form-ids.md` 后跑通 `bun run test:safety`、`audit_skill_routes.js` 与 `audit_skills.test.js`。
+
+---
+
+## 八、2026-11-21 落地完成记录与 BOSIDE 实战踩坑总结
+
+### 1. 交付与验收结果（2026-11-21 16:29 实测通过）
+
+- **自定义枚举（3 个，`T_META_FORMENUM`，`FCATEGORY=0` 领域，`FISSYSPRESET='0'`）**：
+  - `设备维修结果`（`caf6eb17-0a1a-496c-af47-4eca8538f021`）：`1=已修复, 2=待观察, 3=委外维修, 4=建议报废`
+  - `设备保养类型`（`1138e0fd-691d-4a0f-9707-5eca0d634289`）：`1=日保, 2=周保, 3=月保, 4=季保, 5=年保, 6=专项保养`
+  - `设备保养结论`（`f5c9c970-5430-4910-86c2-36ddf610399e`）：`1=正常, 2=异常需维修, 3=限期整改`
+- **《设备维修单》（`ADKB_EquipRepair`）**：
+  - 模型类型 `100`，`FSUBSYSID='6afe9ff618b898'`，物理表 `T_ADKB_EquipRepair`（13 个自定义列）+ `T_ADKB_EquipRepairEntry`（5 个自定义列），权限对象 `6b0149b58a5cab`（22 项），已签入。
+- **《设备保养单》（`ADKB_EquipMaint`）**：
+  - 模型类型 `100`，`FSUBSYSID='6afe9ff618b898'`，物理表 `T_ADKB_EquipMaint`（10 个自定义列）+ `T_ADKB_EquipMaintEntry`（5 个自定义列），权限对象 `6b0151578a5ce1`（22 项），已签入。
+- **主控台菜单（6 项全部双端启用 `FSTATUS='1' AND FHTMLSTATUS='1'`）**：
+  - `SBDA`：`SBTZ`（10）、`SBTZLB`（20）
+  - `SBWB`：`SBWXD`（10）、`SBWXDLB`（20）、`SBBYD`（30）、`SBBYDLB`（40）
+- **官方 WebAPI 权限补授与缓存刷新**：
+  - 角色 `SBWB_ENGINEER`（`953117`）与 `ALL`（`100079`）均已获 `ADKB_Equipment`（26/26）、`ADKB_EquipRepair`（22/22）、`ADKB_EquipMaint`（22/22）全量允许权限（`FPERMISSIONSTATUS='0'`），并刷新全部成员 `SEC_User` 缓存；`TK4377`（`952928`）在 `T_SEC_ROLEUSER` 与 `T_SEC_USERROLEMAP` 均保持 6 个角色。
+- **端到端 SQL + WebAPI + 零脏数据冒烟验收**：
+  - `Administrator` 调用 `DynamicFormService.QueryBusinessInfo` 核验 `ADKB_EquipRepair`（18 自定义字段）与 `ADKB_EquipMaint`（15 自定义字段）`LookUpObjectFormId` 与 `MustInput` 全部匹配；
+  - `TK4377` WebAPI 登录成功，查询 `ADKB_Equipment` 返回 152 条 `C` 状态记录，对 `ADKB_EquipRepair` 与 `ADKB_EquipMaint` 各执行一次草稿 `Save → View(DocumentStatus='A') → Delete` 均成功；
+  - 删单后 SQL 复查 `T_ADKB_Equipment(C)=152`，4 张新表行数全部严格为 `0`。
+
+### 2. BOSIDE 自动化与建模踩坑经验（可复用）
+
+1. **字段三元组设置顺序**：在属性框修改 `(标识)` 或 `绑定实体属性` 时，BOSIDE 会自动清空 `字段名`；因此必须**先改 `(标识)` 与 `绑定实体属性`，最后再填 `字段名`（全大写）**。
+2. **主业务组织属性位置**：业务单据的“主业务组织”不在 `_Bill` 或 `FBillHead` 上，而是在单据头 **`组织` 字段（`F_ADKB_OrgId`）自身的 `是否主业务组织` 复选框**。
+3. **未绑定 `基础资料类型` 不会建物理列**：基础资料控件若未成功绑定 `基础资料类型`（保存时有时不报错但跳过建列），物理表会缺失该列；每次保存后务必同时通过 SQL `INFORMATION_SCHEMA.COLUMNS` 和 WebAPI `QueryBusinessInfo` 核对 `LookUpObjectFormId`。
+4. **数值框（如 `小数精度`）避免 `Ctrl+V`**：DevExpress 数值单元格对粘贴不敏感，应使用 UIA/键盘直接 `Clear + Type + Enter` 并核对回读值。
+5. **同权交互会话约束**：当 BOSIDE 以管理员身份运行时，Win32 拖拽与输入脚本必须运行在与 `windows-mcp` 同权同交互桌面的进程中（普通非提权终端会被 UIPI 拦截）；`boside_win32_drag.ps1` 的 `[Math]::Round` 语法也已修复。
+6. **枚举分类必填**：新建自定义枚举时必须在枚举编辑窗口显式选择 `枚举分类=领域`（`FCATEGORY=0`），否则保存报“枚举分类不能为空”。
+7. **K3Cloud 8.x 元数据接口**：WebAPI 查询单据字段与 `LookUpObjectFormId` 应调用 `DynamicFormService.QueryBusinessInfo`（`GetFormMetaData` 在部分环境下返回非 JSON `response_error`）。
+8. **BOSIDE 签入状态图标辨别**：项目树节点图标上的**橙色圆圈红勾表示已签出（未签入）**，**蓝锁图标且工具栏向上箭头 `↑` 变灰才表示已签入**；签入弹窗点击 `确定` 前建议填写描述并确认弹窗关闭、图标变为蓝锁后再视为签入完成。
+
+---
+
+## 九、2026-11-23 许可分级踩坑与标准对象扩展方案（方案 A）落地
+
+### 1. 金蝶 K3Cloud BOS 二开许可三级边界（前端实测确认）
+
+在 WebAPI 层面虽然三类对象均能正常读写，但在**金蝶客户端/HTML5 前端主控台**打开时，存在明确的许可分级拦截：
+
+| 方案形态 | 所属子系统 / 对象类型 | 前端实测结果 | 适用前提 |
+|---|---|---|---|
+| **自建子系统**（如 `TK_EQM`） | 自定义子系统 + 自建业务对象 | 弹窗拦截：`未购买 BOS运行平台-独立开发模块` | 必须购买「BOS运行平台-独立开发模块」许可 |
+| **挂靠标准子系统**（`SBDA`/`SBWB` 移入 `SFC` 车间管理） | 标准子系统 + 自建业务对象（`ADKB_*`） | 红条拦截：`您没有BOS运行平台-融合开发许可，请联系系统管理员分配许可！` | 需具备并按人/并发分配「BOS运行平台-融合开发」许可 |
+| **扩展标准业务对象（方案 A）** | 标准子系统 `SFC` + **标准对象扩展**（`ENG_Equipment`） | **直接放行打开，零额外二开许可要求** | 仅需已有「车间管理 (`SFC`)」标准模块许可 |
+
+> **关键教训**：未提前核对账套「独立开发 / 融合开发」许可数时，**优先评估是否可通过 BOSIDE 扩展标准业务对象（右键标准对象 → `扩展`）承载需求**，避免自建新对象后才在前端发现缺少融合开发许可。
+
+### 2. 标准「设备」（`ENG_Equipment`）扩展方案落地详情（2026-11-23 已签入并验收）
+
+在不修改标准源码的前提下，于 `ADKB` 项目对标准 `[KD]设备`（`ENG_Equipment`）执行扩展并签入：
+
+1. **单据头扩展字段（`FBillHead` → `T_ENG_EQUIPMENT`，共 8 个业务字段）**：
+   - `F_ADKB_Model`（规格型号）、`F_ADKB_Brand`（品牌厂商）、`F_ADKB_Location`（存放位置）、`F_ADKB_AssetNo`（关联资产号）、`F_ADKB_Engineer`（责任工程师，基础资料 `BD_Empinfo`）、`F_ADKB_EnableDate`（启用日期）、`F_ADKB_LastMaintDate`（上次保养日期）、`F_ADKB_NextMaintDate`（下次保养日期）。
+2. **新增 2 个子单据体页签（复用既有 3 个自定义枚举）**：
+   - **页签 1 `维修记录`（`F_ADKB_RepairEntity` → `T_ADKB_ENG_REPAIR`，9 列）**：`F_ADKB_R_Date`（报修日期）、`F_ADKB_R_Reporter`（报修人 `BD_Empinfo`）、`F_ADKB_R_Repairer`（维修工程师 `BD_Empinfo`）、`F_ADKB_R_FaultType`（故障类别）、`F_ADKB_R_FaultDesc`（故障现象）、`F_ADKB_R_Downtime`（停机时长）、`F_ADKB_R_Solution`（处理措施）、`F_ADKB_R_SparePart`（更换备件说明）、`F_ADKB_R_Result`（维修结果，复用枚举 `设备维修结果`）。
+   - **页签 2 `保养记录`（`F_ADKB_MaintEntity` → `T_ADKB_ENG_MAINT`，7 列）**：`F_ADKB_M_Date`（保养日期）、`F_ADKB_M_PlanDate`（计划保养日期）、`F_ADKB_M_NextDate`（下次保养日期）、`F_ADKB_M_Maintainer`（执行工程师 `BD_Empinfo`）、`F_ADKB_M_Content`（保养项目与耗材说明）、`F_ADKB_M_Type`（保养类型，复用枚举 `设备保养类型`）、`F_ADKB_M_Result`（保养结论，复用枚举 `设备保养结论`）。
+3. **标准设备类别与 152 条设备数据官方 WebAPI 导入（零 SQL 写入）**：
+   - 坑位：`ENG_EqumCategory` 的 `FGroup`（底层 `T_ENG_EQUMCATEGORYGROUP`）为必填项；若账套尚无设备类别分组，须先调用 `DynamicFormService.GroupSave`（`formid: "ENG_EqumCategory"`, `GroupFieldKey: "FGroup"`, `FParentId: 0`）建立默认分组（如 `EQM_GRP_01` 生产设备），再保存并审核设备类别（`EQM_CAT_01` 焊线机、`EQM_CAT_06` 夹具治具、`EQM_CAT_07` 其他设备）。
+   - 标准 `ENG_Equipment` 的 `FCurrentStatus` 枚举为 `A=空闲, B=占用, C=加工, D=关机, E=异常停机`，导入时默认置为 `A`，并填必填的 `FEffectDate` / `FExpireDate`（`2099-12-31`）。
+   - 全量 152 条焊线部设备经官方 WebAPI `Save → Submit → Audit` 全部入库并审核（`T_ENG_EQUMCATEGORY(C)=3`、`T_ENG_EQUIPMENT(C)=152`、失败 0）。
+4. **角色权限与双通道复查**：
+   - 通过官方 WebAPI `SEC_FuncPermissionInfo` 给角色 `SBWB_ENGINEER`（`953117`）授予 `ENG_Equipment`（28/28）与 `ENG_EqumCategory`（27/27）全量允许权限，并刷新 `TK4377`（`952928`）的 `SEC_User` 缓存。
+   - WebAPI 复查：`ENG_Equipment` 返回 152 条 `C` 状态记录，`viewBill` 确认 `F_ADKB_RepairEntity` 与 `F_ADKB_MaintEntity` 均已生效，子表 `T_ADKB_ENG_REPAIR` 与 `T_ADKB_ENG_MAINT` 均为 `0` 行无脏数据。

@@ -1,5 +1,16 @@
 # 销售链重建后的核验参考
 
+## 目录
+
+- 适用范围
+- 已验证的本账套转换规则探查方法
+- 新建销售订单的字段要点
+- 逐级回查的最小验收集
+- 日期和付款条件的独立检查
+- 应收和收款的重复保护
+- 结果报告建议
+- 取消销售订单的删除评估（2026-10-21 XSDD030228）
+
 ## 适用范围
 
 用于客户主体、税率或已删除下游单据导致的销售链重建：
@@ -38,7 +49,9 @@ order by FID;
 - `FSaleOrderFinance` 在该账套的新建报文中是对象，不是数组。
 - 明细必须明确填写：`FMaterialId`、销售单位、计价单位、库存单位、基本单位、`FQty`、`FPrice`、`FTaxPrice`、`FTaxRate`、未税金额、税额和价税合计。
 - 含税总额固定时，先用账套金额精度计算未税金额和税额，再通过 View 回查实际落库值；不要把含税单价误改成未税单价。
-- 价格来源检查可能返回交互提示，而不是硬错误。使用原始 `DynamicFormService.Save` 请求时，按返回的交互标识提交确认；本账套账套实测需要同时关注 `SAL_CHECKPRICESOURCEFB` 以及 `IgnoreInteractionFlag`/兼容旧拼写字段。确认前后都要按候选单号回查，避免把“已分配单号但返回报错”误判为未创建。
+- 价格来源检查可能返回交互提示，而不是硬错误。使用原始 `DynamicFormService.Save` / `Audit` 请求时，需传入布尔值 `IgnoreWarn: true`、`IgnoreInterationFlag: true`、`IgnoreInteractionFlag: true`，并同时显式传入 `InterationFlags: "SAL_CHECKPRICESOURCEFB"` 与 `InteractionFlags: "SAL_CHECKPRICESOURCEFB"`（仅传字符串 `"true"` 而不带交互标志会被继续拦截）。确认前后都要按候选单号回查，避免把“已分配单号但返回报错”误判为未创建。
+- 对 `FIsIncludedTax = true` 的已存在销售订单更换物料时，因元数据规则会锁定 `FPrice` 与 `FAmount`，`FMaterialId` 变更可能将 `FPrice` 重置为 `0`；此时需在不改料号的前提下仅针对 `FTaxPrice` 先写临时值再改回目标含税单价，以触发原生反算，并在回查中同时校验 `Price`、`TaxPrice`、`Amount`、`TaxAmount` 与 `AllAmount`。
+- 销售订单 `SAL_SaleOrder` 整单关闭的 WebAPI 操作码为 `YLBillClose`（落库 `FCloseStatus='B'`、`FManualClose='1'`），不是 `Close` 或 `BillClose`（可用 `T_META_OBJECTTYPE.FKERNELXML` 预先核验）。
 
 ## 逐级回查的最小验收集
 

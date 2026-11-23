@@ -30,6 +30,8 @@
 | `BD_STOCKMAXMIN` | 仓库最大最小库存 | |
 | `BD_STOCKMAXMINSTOCK` | 仓库最大最小库存明细 | |
 | `ADKB_Equipment` | 设备台账（自定义基础资料） | 2026-11-20 BOSIDE 与 WebAPI 实测；模型类型 `400`，主表 `T_ADKB_Equipment`，受基础资料组织控制策略与权限对象管控 |
+| `ADKB_EquipRepair` | 设备维修单（自定义业务单据） | 2026-11-21 BOSIDE 与 WebAPI 实测；模型类型 `100`，主表 `T_ADKB_EquipRepair`、明细表 `T_ADKB_EquipRepairEntry`（13 表头 + 5 明细自定义字段），权限对象 `6b0149b58a5cab`（22 项） |
+| `ADKB_EquipMaint` | 设备保养单（自定义业务单据） | 2026-11-21 BOSIDE 与 WebAPI 实测；模型类型 `100`，主表 `T_ADKB_EquipMaint`、明细表 `T_ADKB_EquipMaintEntry`（10 表头 + 5 明细自定义字段），权限对象 `6b0151578a5ce1`（22 项） |
 
 ## 生产管理
 
@@ -131,6 +133,8 @@
 | `ENG_BOM` | BOM | 分组字段 `FGROUP` 可经 `DynamicFormService.QueryGroupInfo` 查询与 `GroupSave` 新建（2026-11-10 实测） |
 | `ENG_Route` | 工艺路线 | 2026-11-10 `QueryBusinessInfo`、`View`、`Save/Submit/Audit` 实测：主表 `T_ENG_ROUTE`（`FID,FNumber,FName,FRouteGroupId,FProDepartmentId,FUnitID`），序列单据体 `FEntity`（`RouteOperSeq` / `T_ENG_ROUTEOPERSEQ`），工序子单据体 `FSubEntity`（`RouteOperDetail` / `T_ENG_ROUTEOPERDETAIL`） |
 | `ENG_Substitution` | 替代料 | |
+| `ENG_EqumCategory` | 设备类别 | 2026-11-23 `QueryBusinessInfo`、`GroupSave` 与 `Save/Submit/Audit` 实测：主表 `T_ENG_EQUMCATEGORY`，分组 `FGroup`（`T_ENG_EQUMCATEGORYGROUP`）为必填项，无分组时须先调 `DynamicFormService.GroupSave`（`GroupFieldKey: "FGroup"`）建组 |
+| `ENG_Equipment` | 设备 | 2026-11-23 标准对象扩展与 `Save/Submit/Audit`/`View` 实测：主表 `T_ENG_EQUIPMENT`（必填 `FName,FCreateOrgId,FUseOrgId,FEffectDate,FExpireDate,FCurrentStatus`，状态枚举 `A=空闲,B=占用,C=加工,D=关机,E=异常停机`）；已扩展 8 个表头字段（`F_ADKB_Model/Brand/Location/AssetNo/Engineer/EnableDate/LastMaintDate/NextMaintDate`）与 2 个子单据体页签（`F_ADKB_RepairEntity`→`T_ADKB_ENG_REPAIR`、`F_ADKB_MaintEntity`→`T_ADKB_ENG_MAINT`），走标准 `SFC` 许可无需融合开发许可 |
 | `BAS_WARNSOLUTION` | 预警方案/监控方案 | 2026-10 实测：主表 `T_BAS_WARNSOLUTION`，操作启用 `Enable`、停用 `Disable`，受控字段 `FRun`（1=运行，0=停用） |
 | `SEC_SimplePassport` | 第三方系统登录授权（WebAPI AppId/密钥配置） | 2026-11-09 `QueryBusinessInfo`、`ExecuteBillQuery`、`Disable` 及数据库实测：主表 `T_SEC_SIMPLEPASSPORT`（`FID,FAppId,FAppName,FAppSecret,FForbidStatus,FRequireWhiteList,FWhiteList,FEnableAllUser`），用户子表 `T_SEC_SIMPLEPASSPORTUSER`（`FEntity`：`FUserId`）；不支持 `View` 接口；`Disable`/`Enable`/`Save`/`Delete` 写操作受服务端硬性守卫限制，非 `Administrator`（`FUSERID=16394`）调用直接报「只有系统管理员（Administrator）才能使用该功能」 |
 

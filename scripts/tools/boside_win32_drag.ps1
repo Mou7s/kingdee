@@ -114,8 +114,8 @@ Write-Output ([Win32DragDiag]::Diag("AfterMove15px"))
 $midStep = [int]($Steps / 2)
 for ($i = 1; $i -le $Steps; $i++) {
     $t = $i / [double]$Steps
-    $nx = [int][Math::Round($sx + ($X2 - $sx) * $t))
-    $ny = [int][Math::Round($Y1 + ($Y2 - $Y1) * $t))
+    $nx = [int][Math]::Round($sx + ($X2 - $sx) * $t)
+    $ny = [int][Math]::Round($Y1 + ($Y2 - $Y1) * $t)
     [Win32DragDiag]::MoveAbs($nx, $ny)
     if ($i -eq $midStep) {
         Start-Sleep -Milliseconds 50
