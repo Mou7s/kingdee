@@ -311,3 +311,8 @@
 4. **角色权限与双通道复查**：
    - 通过官方 WebAPI `SEC_FuncPermissionInfo` 给角色 `SBWB_ENGINEER`（`953117`）授予 `ENG_Equipment`（28/28）与 `ENG_EqumCategory`（27/27）全量允许权限，并刷新 `TK4377`（`952928`）的 `SEC_User` 缓存。
    - WebAPI 复查：`ENG_Equipment` 返回 152 条 `C` 状态记录，`viewBill` 确认 `F_ADKB_RepairEntity` 与 `F_ADKB_MaintEntity` 均已生效，子表 `T_ADKB_ENG_REPAIR` 与 `T_ADKB_ENG_MAINT` 均为 `0` 行无脏数据。
+5. **2026-11-24 补齐子单据体「新增行 / 删除行」菜单与专属分录操作（已签入核验）**：
+   - 坑位：标准对象新增扩展子单据体时，直接绑定默认 `NewEntry`/`DeleteEntry` 会提示“该操作绑定的单据体与当前单据体不同”，须在「菜单集合 → 工具条 → 按钮 → 点击事件 → 新增操作 → 新增」中为每个子单据体单独新建 `新增分录`（`OperationId=7`）与 `删除分录`（`OperationId=4`）操作并绑定对应 `OperationObjectKey`，且先选操作类型再改操作代码避免覆盖重名。
+   - 已落库核验（`T_META_OBJECTTYPE` 扩展层 `4f0cbbab-3342-4314-9e04-6925e6416381`，`FDEVTYPE=2`）：
+     - `F_ADKB_RepairEntity`：`F_ADKB_tbRepairAdd`（新增行 → `F_ADKB_NewRepairEntry`）、`ADKB_tbButton_1`（删除行 → `F_ADKB_DelRepairEntry`）；
+     - `F_ADKB_MaintEntity`：`F_ADKB_tbMaintAdd`（新增行 → `F_ADKB_NewMaintEntry`）、`F_ADKB_tbMaintDel`（删除行 → `F_ADKB_DelMaintEntry`）。

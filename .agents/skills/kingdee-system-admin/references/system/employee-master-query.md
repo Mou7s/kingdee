@@ -130,6 +130,7 @@ await api.saveBill("SEC_User",
 保存后必须 `viewBill("SEC_User", <用户内码>)` 回查 `FLinkObject.Number` 是否为目标编码。
 
 - **元数据校验「该联系对象已经使用过，不能再选用」**：一个员工只能被一个账号绑定。改绑前要想清楚——旧员工会被解绑而**变成没有账号**，要提醒用户（本账套实测账号 `TK02126` 由「戴昌喜」改绑到「童炜城」后，戴昌喜即无账号）。
+- **释放已绑定员工的联系对象（2026-11-26 实证）**：`SEC_User` 元数据（`T_META_OBJECTTYPE`）中**不存在 `Delete` 删除操作**（调用 `deleteBill("SEC_User", ...)` 返回「用户没有此接口」），仅支持 `Disable` / `Enable`。若需停用旧账号并将该员工改绑到另一接替账号，可先对旧账号调用 `SEC_User` `Save` 传 `{ FUserID, FLinkObject: { FNumber: "" }, FAppGroup: "" }`（`NeedUpDateFields: ["FLinkObject", "FAppGroup"]`）清空联系对象与 `Pro` 许可分组，再执行 `Disable` 禁用旧账号，随后即可将接替账号的 `FName` 与 `FLinkObject` 改绑到该员工。注意：若接替账号的角色在客户主档上挂有按绑定员工过滤的数据规则（如 `6ad1dacd4b5a62`），改绑员工后须同步核对并迁移原离职员工名下客户的「跟单员」字段，否则新绑定的员工登录后无法看到原员工名下客户。
 - 工具：`scripts/tools/rebind_user_link.js`（默认 dry-run，`--apply` 才写）：`--account TK02126 --employee YG00075`。
 - **不要用 SQL 直接改 `T_SEC_USER`**：属于用户/权限数据，走 WebAPI `DynamicFormService.Save`。
 - 若"改成他自己"但系统里根本没有该员工/人员（如「童炜城」），说明 HR 档案缺失：先用 `create_employee.js` 建档，再改绑；不要凭用户名臆测绑定对象。
@@ -209,7 +210,9 @@ FROM T_BAS_USERLOGINRECORD WHERE FUSERID=<内码> ORDER BY FDATETIME DESC;
 - **枚举项的中文名在 `T_META_FORMENUMITEM_L.FCAPTION`（`FLOCALEID=2052`），不是 `FNAME`**；关联键是 `FENUMID`（不是 `FID`）。用 `T_META_FORMENUMITEM.FID='<枚举FID>'` 取项，再 join `_L` 拿 caption。
 - 本账套实测（2026-09，112 用户）：`Pro`／专业应用组 50 个；`FAPPGROUP` 为空 59 个（即**不在专业应用组**）；未设置 3 个（系统账号）。**为空 ≠ Pro**，判断"在不在专业应用组"只看是不是 `Pro`。
 - 常见误判：把用户的 `FPRIMARYGROUP`（用户组，部门性质）或角色当成许可分组。三者是不同字段。
-- **数许可占用**：直接数 `FAPPGROUP='Pro'` 的用户（本账套实测全部为启用；若要严格可再加 `FFORBIDSTATUS='A'`）。**许可"总量"库里查不到**：`T_SEC_REGUSER`（数据中心库与配置库）实测为空，租户注册 blob `T_BAS_TENANTREGUSER.FREGUSER` 是加密 image，取不到总数——总量只能看管理中心许可页/许可文件。`FISREGISTER` 是云通行证绑定状态，**不是**许可计数口径。
+- **数许可占用与查许可总量（2026-11-30 实证更新）**：
+  - **已用数量**：直接按当前账套实时查询 `T_SEC_USER` 与 WebAPI `SEC_User` 中 `FAPPGROUP='Pro'` 的用户（通常关注启用 `FFORBIDSTATUS='A'`，并核对是否有禁用仍挂 `Pro` 的账号）。`FISREGISTER` 是云通行证绑定状态，**不是**许可计数口径。
+  - **许可总量（WebAPI 直查）**：数据库 `T_SEC_REGUSER` 为空、`T_BAS_TENANTREGUSER.FREGUSER` 为加密 image，直接查库确实拿不到总量；但无需仅依赖管理中心界面或 `.lic` 文件——登录后调用 WebAPI `LicService.GetLicenseItems`（入参 `{}`，或 `CommonDataService.GetLicenseItems`）即可实时返回所有许可组及模块的 `Id / Type / Name / Quantity / Isbought`（其中 `Id="Pro"` 对应专业应用组配额，`Id="BOS_Integration"` 对应融合开发配额）；调用 `LicService.GetLicenseType` 还可获取许可类型、到期日及服务期。配额与占用均为实时快照，复用前须重新查询。
 - **一台服务器可能有多个数据中心（账套）**：`sys.databases` 里每个 `AIS*` 是一个账套，各自有独立的 `T_SEC_USER`；许可是否跨账套共用要以管理中心为准，别只数当前库。（2026-09 本服务器：`<K3_MAIN_DB>`=本账套 112 用户/Pro 50；`<K3_SUB_DB>` 另一账套 92 用户/Pro 73 但仅 19 正常。）
 
 

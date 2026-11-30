@@ -291,3 +291,10 @@ FDate>='YYYY-MM-DD' and FDate<'YYYY-MM-DD+1' and FDestStockId.FNumber='CTK08'
 
 - 2026-11-02用户要求搜索后重试：官方现行手册 https://open.kingdee.com/k3cloud/help/PRD_PPBOM.html 明确非返工类型子项不可与产品同编码，且BOM携带子项不允许手动修改。本单父项为NC00000007，须区分同料限制与通用API字段问题，不据历史异料修改成功推断同料可用。
 - 使用实时确认的物料内码684219正常Save（未关闭校验）返回成功，但View子项仍NC00000006，仅FStockID变为CTK08；这证明成功响应不能替代字段回查，不能认定目标物料已写入。FStockID使用FId0及null清空均返回成功而回查仍CTK08，未继续试写。最终Submit/Audit到C，材料06、131.75K、已领0、货主CTK000400，仓库CTK08；仓库相对原空值发生变化，必须向用户披露，不能称完全恢复。证据output/tx1003112-ppbom-second-final.json、after-save.json；重试脚本change-tx1003112-ppbom-byid.js。未修改生产类型或共用BOM，未生成领料。
+
+### 工序领料无数据：BOM/PPBOM 子项工序号与工艺路线错位排查与修复（2026-11-27）
+
+- **排查维度**：若某工序（如焊线/模压）在工序领料平台查不到待领材料，除核对仓库、库存、货主和已领数量外，必须交叉比对 **工序计划/工艺路线 `OperNumber`** 与 **BOM `OPERID` / `PRD_PPBOM` 子项 `OperID`**。即使子项「作业 `ProcessID`」写对，只要工序号 `OperID` 填错，工序领料按工序号匹配仍会返回空行。
+- **改 BOM 前必须先辨别工艺路线与多版本 BOM**：点胶工艺路线（如 `RT000041`，含 `20 银胶固化`、`30 PLASMA`）焊线=`40`、模压=`50`；点锡工艺路线（如 `RT000039`）焊线=`20`、模压=`30`。若根因是「点胶版 BOM 被刷新进了点锡工艺路线的订单」，**只需修正该订单的 `PRD_PPBOM`，不要修改点胶版 BOM 本身**，否则会影响后续按点胶工艺路线新下的订单。
+- **元数据与修改写法**：`ENG_BOM` 子项实体 `FTreeEntity`、工序号字段 `FOPERID`；`PRD_PPBOM` 子项实体 `FEntity`、工序号字段 `FOperID`。已有其他工序领料记录的 `PRD_PPBOM`（如 `OperID=10` 已领料），只要目标修改行未领料/未选单（`PickedQty=0 && SelPickedQty=0`），可直接走 `UnAudit → Save(IsDeleteEntry="false", NeedUpDateFields=["FOperID"], 仅传目标 FEntryID + FOperID) → View 回查 → Submit → Audit → View 验 C`；不得盲目重展全单以免覆盖已领料行或历史变更行。
+- **实测案例（2026-11-27）**：`MO261009026`（`FID=126300`，工艺路线 `RT000039` 点锡）最初挂接 `NBM0750082_V1.0`（后维护为点胶版，`40/50`；另建有 `V1.1` 点锡版 `20/30`），2026-11-27 14:14 经「BOM更新生产用料清单」将 `40/50` 刷入 16 张 PPBOM 导致焊线/模压无法领料。经用户授权修正 16 张 PPBOM（`40→20`、`50→30`）并全部恢复 `C`；此前误同步修改的 `NBM0750082_V1.0` 经用户确认后恢复为 `40/50` 并验 `C`。工具 `scripts/scratch/2026-11/fix_mo261009026_operid.js`、`restore_bom_nbm0750082_v10.js`，证据 `output/mo261009026-operid-fix/`。注：若目标工序已处于 `OperStatus=5`（完工），前端工序领料平台是否仍受完工状态限制须以实际前端领料结果为准。
