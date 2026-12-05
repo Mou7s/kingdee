@@ -38,6 +38,7 @@ description: >-
 
 - `references/system/bos-extension-field-guidance.md` — BOS 标准单据字段配置
 - `references/system/business-monitor-readonly-audit.md` — 业务监控消息超量
+- `references/system/disaster-recovery-post-restore-checklist.md` — 灾备重装、重建管理中心与底层库恢复后的排障核查清单
 - `references/system/employee-master-query.md` — 员工主数据查询、新增与关联核对
 - `references/system/eqm-boside-handoff.md` — 设备运维管理（`TK_EQM`）BOSIDE 搭建、发布与权限验收交接执行单（2026-11-20 基线）
 - `references/system/k3cloud-customization-takeover.md` — 二开接管时读取
