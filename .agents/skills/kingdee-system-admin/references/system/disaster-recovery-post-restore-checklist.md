@@ -106,9 +106,13 @@
    - 除近两月外，跨月在制老单（`T_PRD_MOENTRY_A.FSTATUS IN (2, 3, 4, 5)`）需全量核查 `T_PRD_MOENTRY`（注意 `FCOSTRATE = 100`、`FMTONO = ''`）、`T_PRD_MOENTRY_Q` 以及 `T_SFC_OPERPLANNING/_A/SEQ/DETAIL/_A/_B/_C/_D` 完整度。
 7. **成本计算单直接材料为 0 与「基本生产成本中心费用未分配完成」**：
    - **区分正常业务与数据缺损**：受托加工/客供料生产订单所领物料单价与金额本就为 `0`，直接材料为 `0` 属正常；若自产订单已审核生产领料/补料单金额大于 `0` 但在成本计算单直接材料为 `0`，优先对比正常行与异常行在 `T_HS_OUTINSTOCKSEQ` 中的 `FPRODUCTDIMEID`。
-   - **根因定位**：底层恢复若损毁部分 `IDX_CB_PROORDERDIME` 非聚集索引页，会导致 `T_CB_PROORDERDIME` 缺失部分 `(PO, PRD_MO, FBILLENTRYID, FCOSTCENTERID)` 维度行。出库成本核算查不到维度即写 `FPRODUCTDIMEID = 0`，成本计算跳过该领料/补料行；费用归集表 `T_CB_EXPENSECOLLENTRY` 存在有生产订单号但 `FPRODUCTDIMEID = 0`（或对应 `T_PRD_MOENTRY` 缺失）时，亦会触发对应成本中心「生产费用未分配完成」警告。
+   - **根因定位（本期维度缺失）**：底层恢复若损毁部分 `IDX_CB_PROORDERDIME` 非聚集索引页，会导致 `T_CB_PROORDERDIME` 缺失部分 `(PO, PRD_MO, FBILLENTRYID, FCOSTCENTERID)` 维度行。出库成本核算查不到维度即写 `FPRODUCTDIMEID = 0`，成本计算跳过该领料/补料行；费用归集表 `T_CB_EXPENSECOLLENTRY` 存在有生产订单号但 `FPRODUCTDIMEID = 0`（或对应 `T_PRD_MOENTRY` 缺失）时，亦会触发对应成本中心「生产费用未分配完成」警告。
+   - **根因定位（期初直材/委外费蒸发）**：若成本计算单出现「期初在产品有直接材料/委外加工费，但本期完工与期末在产品均归零」，重点比对 `T_CB_COSTCALEXPENSEDETAIL`（`FENDINITKEY='0'`）与期初明细表 `T_CB_COSTMATTERIAL`（`FENDINITKEY='0'`）按 `FID` 汇总是否一致。若底层页洞导致 `T_CB_COSTMATTERIAL` 缺失整 `FID` 明细行，引擎将无法分配对应期初成本；可结合前期已审核领/补/退料单重建真实子料明细（委外项目按 `FEXPTYPE='2'` 1:1 重建），在单事务内通过 `Z_CB_CostMatterial` 顺序取号补齐并校验两表期初差额精确归 `0.00` 后，再由前端重跑成本计算。
    - **最小风险修复**：对照 `T_CB_SFCINOUTPUTENTRY`、`T_PRD_PICKMTRLDATA`、`T_PRD_FEEDMTRLDATA` 与 `T_CB_EXPENSECOLLENTRY` 补齐缺失的 `T_CB_PROORDERDIME` 维度行（同步推进 `Z_CB_PROORDERDIME`）及缺失的 `T_PRD_MOENTRY`，**严禁直接修改 `T_HS_OUTINSTOCKSEQ` 或 `T_CB_COSTALLORESULTSEND`**；补齐后由财务在前端按标准流程重跑「出库成本核算 → 成本计算」自动回填。
-8. **RPO ≤ 30 分钟事务日志防勒索备份架构**：
+8. **1 字节 `varchar` 自定义列漏回填与生产订单展示入库数归零**：
+   - **自定义列回填解码坑**：底层页批量回填自定义列时，若变长列按 `utf16le` 统一解码，1 字节奇数长度的 `varchar` 枚举列（如单字符下拉枚举）会静默返回空串而被遗漏；扫描与回填脚本须按物理列类型区分 `nvarchar`（`utf16le`）与 `varchar`（单字节 `latin1`），且仅守卫当前空值、绝不覆盖上线后新建或修改行。
+   - **生产订单列表「合格品入库数量」为空但「未入库数量」准确**：排查 `T_PRD_MOENTRY_A` 局部数据页重建是否只填了基本单位列（`FSTOCKINQUAQTY`、`FSTOCKINQUASELQTY`）而漏填常用单位展示列（`FSTOCKINQUAAUXQTY`、`FSTOCKINQUASELAUXQTY`）、汇报列（`FREPQUAQTY`/`FREPQUAAUXQTY`）及 `FFINISHDATE`/`FCLOSEDATE`；同时交叉核对 `T_PRD_MOENTRY_Q` 强结标记，确认与已审核生产入库单一致后单事务补齐，无需反审核入库单或生产订单（成本计算取自已审核生产入库单，不受该展示列影响）。
+9. **RPO ≤ 30 分钟事务日志防勒索备份架构**：
    - 业务账套采用 SQL Server `FULL` 恢复模式，先做一次非 `COPY_ONLY` 锚点全备建立日志链；
    - 将 `SQLSERVERAGENT` 配置为失败自动重启，新增每 30 分钟一次的事务日志压缩校验备份作业（`COMPRESSION + CHECKSUM + VERIFYONLY` + 7 天轮转）；
    - 异地 Linux 备份机采用用户级常驻定时器（如 `systemd --user` + `Linger=yes`）单向只读拉取日志备份文件并配合只读快照，实现低 RPO 且生产端对备份机零凭据。
