@@ -9,6 +9,8 @@
 - [三、元数据、转换规则与缓存同步](#三元数据转换规则与缓存同步)
 - [四、LOB 字段（xml / ntext）与二开插件核查](#四lob-字段xml--ntext与二开插件核查)
 - [五、上线前防勒索备份与复核建议](#五上线前防勒索备份与复核建议)
+- [六、底层页恢复后的全库双向完整性与库存校对](#六底层页恢复后的全库双向完整性与库存校对)
+- [七、上线后高频隐性故障、成本维度与 RPO≤30m 备份加固](#七上线后高频隐性故障成本维度与-rpo30m-备份加固)
 
 ---
 
@@ -63,3 +65,50 @@
 
 - **活体冒烟**：上线后用 WebAPI 对全核心业务表单（销售/采购/仓库/生产/工序/委外/应收应付/总账/基础资料）执行 `ExecuteBillQuery` 冒烟，并持续扫描 `WebSite\App_Data\Log\<date>\Cloud.log` 中的 `ERROR` 以提前捕获隐性报错。
 - **单向拉模式异地备份**：生产库本机配置每日压缩备份 + `CHECKSUM` + `RESTORE VERIFYONLY`；异地 Linux 备份机采用单向拉取（生产机对备份机**零凭据**）+ 只读文件权限 + 不可变 Btrfs/ZFS 只读快照，防范勒索软件横向加密备份。
+
+---
+
+## 六、底层页恢复后的全库双向完整性与库存校对
+
+当数据库经历头部页损坏（如勒索头部加密后以旧基准库合并恢复）时，常规主表孤儿检查会遗漏多类隐性缺损，须按以下 4 项做全库收口：
+
+1. **全库主子表双向扫描（覆盖非 `*ENTRY` 命名表与全部 `*FIN` 子表）**：
+   - 除“有明细无表头”外，必须反向扫描“**有表头无明细**”，且匹配规则须同时覆盖 `*DATA` 主分录表（如 `T_PRD_PICKMTRLDATA`、`T_PRD_FEEDMTRLDATA`）、无 `*ENTRY` 结构的流转表（`T_SFC_OPERATIONTRANSFER` 及 `_A/_B/_C/_D`）以及全部 `T_*FIN` 财务子表。
+   - **报表漏单排障经验**：金蝶「物料收发明细表」对采购入库、销售出库、销售退货等单据强关联 `T_*FIN`（如 `T_STK_INSTOCKFIN`、`T_SAL_OUTSTOCKFIN`、`T_SAL_RETURNSTOCKFIN`）。若即时库存与近月流水准确，但拉长起始日期查全历史流水出现负数或少算，优先排查历史单据是否缺失 `T_*FIN`。
+   - **变更单继承列核查**：扩展销售订单（`T_SAL_ORDERENTRY`）等单据的自定义字段时，变更单（`T_SAL_XORDERENTRY`）会继承相同字段，须同步核查物理列，防止变更单提交报 `Invalid column name`。
+2. **套打模板隐身排查**：
+   - 若自定义套打模板在前端套打设置中消失但 `T_META_OBJECTTYPE` 中存在 `FMODELTYPEID=600` 记录，核查多语言表 `T_META_OBJECTTYPE_L` 与套打扩展表 `T_META_NOTEPRINTEXTEND` 是否缺失对应行。
+3. **标准「即时库存校对」与死配置排坑**：
+   - 若 `T_STK_INVENTORY` 部分数据页受损导致已清零历史物料滞留在旧备份余额（表现为 `T_STK_INVENTORY.FUPDATETIME` 停在旧备份日、但 `T_STK_INVBAL` 最新关账结存与 `T_STK_INVENTORYLOG` 净结余均为 `0`），**禁止直接 SQL 改 `T_STK_INVENTORY`**，应直接在前端执行标准「**即时库存校对**」（若最新关账结存本身准确，无需反关账；可先填单个测试物料验证后再清空物料范围全量执行）。
+   - 若「即时库存校对」报 `Invalid object name '<自定义表>'`，核查 `T_BAS_UPDATESTOCKSETTING.FHEADTABLENAME` 是否残留已删除自定义表单的死规则（确认元数据、物理表与 `T_STK_INVENTORYLOG` 均为 `0` 后备份清理即可）。
+4. **外部增量同步系统刷新**：
+   - 底层补回历史单据主表或分录后，单据 `FModifyDate` / `FApproveDate` 仍为历史日期，依赖时间戳增量的外挂/BI 同步任务不会自动拉取，补库完成后须触发一次**全量同步**。
+
+---
+
+## 七、上线后高频隐性故障、成本维度与 RPO≤30m 备份加固
+
+1. **IIS 进程内存缓存的零停机刷新**：
+   - 直接 SQL 修复 `T_META_OBJECTTYPE`（套打模板 `FMODELTYPEID=600`）、`T_SEC_DATARULE`（数据权限规则 XML）或 `T_BAS_BILLCODERULEENTRY`（编码规则）后，IIS 进程内存不会立即失效；工作时间若不宜回收应用程序池，可先清 `T_META_OBJECTTYPECACHE`（针对元数据），再由管理员在前端打开对应规则/模板点击一次「保存」触发零停机缓存刷新。
+2. **离行 LOB 空值与基准库新增自定义列回填**：
+   - 应收/业务流单据反审核报 `NullReferenceException` 时，核查 `T_BF_INSTANCESNAP.FXMLBODY`（GZip 压缩 `<Sheet>` XML）是否存在 `NULL`；
+   - 工序汇报反审核报 `NullReferenceException` 时，核查 `T_SEC_DATARULE.FXML` 是否为空；
+   - 销售变更单保存已成功但前端弹空引用，常为 `HighlightChangedFields` 读取历史版本的空 `T_SCM_BILLCHANGEVERSIONS.FJSONDATA` LOB；
+   - 若旧基准库合并后历史期间的新增自定义列全空，可按底层页定向扫描回填，但须严格排除并保护上线后新录入或新修改的行。
+3. **业务流表 `T_BF_INSTANCE` 与归档表 `T_BF_INSTANCEHIS` 核查**：
+   - 汇报/下推报 `构造实体视图DynamicObjectView失败：实体dataEntity不能为空`：核查 `T_BF_INSTANCEENTRY` 对应的 `T_BF_INSTANCE` 表头是否缺失；
+   - 汇报/下推报 `Violation of PRIMARY KEY constraint 'PK_BF_INSTANCE'`（`MoveInstToCurrTable`）：核查 `T_BF_INSTANCE` 与 `T_BF_INSTANCEHIS`（及 `ENTRY` / `AMOUNT` / `SNAP` 对应四表）是否存在主键重叠，按四表并集去重即可根治。
+4. **权限映射表重复行导致倒冲汇报大面积失败**：
+   - 工序汇报审核触发自动倒冲时，若 `Cloud.log` 大量报 `dbo.@RoleId_udt1` 主键冲突，核查 `T_SEC_USERROLEMAP` 是否存在重复 `(FENTITYID, FROLEID)` 记录；备份后保留单行去重即可立刻恢复，无需重启 IIS。
+5. **编码规则死灰复燃导致生产订单无法开工（`MoToRelease`）**：
+   - 合并旧基准库可能复活历史已删的 `T_BAS_BILLCODERULEENTRY` 规则行，导致自动生成工序计划单号时流水撞号；核查同一单据编码规则下是否出现重复/历史规则行与冲突流水计数器，备份清理后同步核查 `Z_SFC_OPTRPTENTRY_A/B/C` 等相关序列。
+6. **不限日期全库未结案在制单主子表巡检**：
+   - 除近两月外，跨月在制老单（`T_PRD_MOENTRY_A.FSTATUS IN (2, 3, 4, 5)`）需全量核查 `T_PRD_MOENTRY`（注意 `FCOSTRATE = 100`、`FMTONO = ''`）、`T_PRD_MOENTRY_Q` 以及 `T_SFC_OPERPLANNING/_A/SEQ/DETAIL/_A/_B/_C/_D` 完整度。
+7. **成本计算单直接材料为 0 与「基本生产成本中心费用未分配完成」**：
+   - **区分正常业务与数据缺损**：受托加工/客供料生产订单所领物料单价与金额本就为 `0`，直接材料为 `0` 属正常；若自产订单已审核生产领料/补料单金额大于 `0` 但在成本计算单直接材料为 `0`，优先对比正常行与异常行在 `T_HS_OUTINSTOCKSEQ` 中的 `FPRODUCTDIMEID`。
+   - **根因定位**：底层恢复若损毁部分 `IDX_CB_PROORDERDIME` 非聚集索引页，会导致 `T_CB_PROORDERDIME` 缺失部分 `(PO, PRD_MO, FBILLENTRYID, FCOSTCENTERID)` 维度行。出库成本核算查不到维度即写 `FPRODUCTDIMEID = 0`，成本计算跳过该领料/补料行；费用归集表 `T_CB_EXPENSECOLLENTRY` 存在有生产订单号但 `FPRODUCTDIMEID = 0`（或对应 `T_PRD_MOENTRY` 缺失）时，亦会触发对应成本中心「生产费用未分配完成」警告。
+   - **最小风险修复**：对照 `T_CB_SFCINOUTPUTENTRY`、`T_PRD_PICKMTRLDATA`、`T_PRD_FEEDMTRLDATA` 与 `T_CB_EXPENSECOLLENTRY` 补齐缺失的 `T_CB_PROORDERDIME` 维度行（同步推进 `Z_CB_PROORDERDIME`）及缺失的 `T_PRD_MOENTRY`，**严禁直接修改 `T_HS_OUTINSTOCKSEQ` 或 `T_CB_COSTALLORESULTSEND`**；补齐后由财务在前端按标准流程重跑「出库成本核算 → 成本计算」自动回填。
+8. **RPO ≤ 30 分钟事务日志防勒索备份架构**：
+   - 业务账套采用 SQL Server `FULL` 恢复模式，先做一次非 `COPY_ONLY` 锚点全备建立日志链；
+   - 将 `SQLSERVERAGENT` 配置为失败自动重启，新增每 30 分钟一次的事务日志压缩校验备份作业（`COMPRESSION + CHECKSUM + VERIFYONLY` + 7 天轮转）；
+   - 异地 Linux 备份机采用用户级常驻定时器（如 `systemd --user` + `Linger=yes`）单向只读拉取日志备份文件并配合只读快照，实现低 RPO 且生产端对备份机零凭据。
