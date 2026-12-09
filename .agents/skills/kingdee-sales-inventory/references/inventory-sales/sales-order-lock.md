@@ -16,11 +16,8 @@
 2. **已审核单可直接 Save**（无需反审核）：`Save SAL_SaleOrder { NeedUpDateFields:[FLOCKFLAG,FLOCKQTY],
    IsDeleteEntry:false, Model:{FID, FEntity:[{FEntryID, FLOCKFLAG:true, FLOCKQTY:qty}] } }`，
    成功后无需 Submit/Audit（本来就是 C）。
-3. **价格来源检查是硬拦**：直接 Save 触发“存在记录不符合价格来源检查控制条件，是否继续操作？”，
-   `ValidateFlag:false` **绕不过**。两单不同订单同样被拦，属系统性校验。
-   手工锁库按钮走另一条不触发价格检查的通道，WebAPI Save 模拟不了。
+3. **价格来源检查交互放行（2026-12-01 实证更新）**：2026-09-03 仅传 `ValidateFlag:false` 被“存在记录不符合价格来源检查控制条件”拦住；2026-12-01 实证改用原始 `DynamicFormService.Save` 传入布尔值 `IgnoreWarn: true`、`IgnoreInterationFlag: true`、`IgnoreInteractionFlag: true` 及 `InterationFlags/InteractionFlags: "SAL_CHECKPRICESOURCEFB"`、`NeedUpDateFields: ["FSaleOrderEntry", "FLockFlag", "FLockQty"]`、`Model: { FID, FSaleOrderEntry: [{ FEntryID, FLockFlag: true, FLockQty: qty }] }`，**可对已审核销售订单直接锁库，且系统会同步生成真实 `PLN_RESERVELINK` 预留记录**（回查 `SAL_SaleOrder.FLockFlag=true/FLockQty` 与 `PLN_RESERVELINK` 均落地）。但同路径传 `FLockFlag: false, FLockQty: 0` **不能解锁**，解锁仍须走前端按钮。
 4. 按钮位置已由用户截图确认：**销售订单列表工具栏 `锁库▼`（锁库/解锁/锁库查询/锁库设置）**。
-   不要再盲探 Save 参数。
 
 ## 按钮后端取证（同会话，结论：无专用接口）
 
@@ -62,3 +59,9 @@
 - `T_SAL_ORDERENTRY_LK` 本账套是空的，不要用。
 - `T_SAL_DELIVERYNOTICEENTRY.FSRCBILLNO/FORDERNO` 不可靠（有下游也可能查空）。
 - 出库直连查 `T_SAL_OUTSTOCKENTRY.FSRCENTRYID`。
+
+## 入库单反审核被锁库拦截排查（2026-12-01 实证）
+
+- **盲区**：查 `STK_Inventory` 排查锁库时，销售订单锁库在即时库存表里 **`FLockQty` / `FBaseLockQty` 仍为 `0`**，实际体现为 **`FBaseQty > FAVBQty`（可用量被占满为 0）**；精准定位锁库来源应同时查 `PLN_RESERVELINK`（`FDemandFormId/FDemandBillNo`）与 `SAL_SaleOrder`（`FLockQty > 0`）。
+- **负库存与锁库叠加**：若入库单反审核报 `AbstractInteractionResult：更新库存出现异常情况，更新库存不成功！`，即使临时通过最小 `Save BD_STOCK {FStockId, FAllowMinusQty:true}` 放开仓负库存并传 `IgnoreWarn/IgnoreInterationFlag:true`、`InterationFlags:"STK_InvCheckResult"`，**已被销售订单锁库的行仍会被硬拦**（前端明细提示“库存被锁库，出现负库存，库存更新不成功”）。
+- **标准解阻顺序**：前端对阻塞的销售订单临时点 `锁库▼ → 解锁` → `BD_STOCK` 临时 `FAllowMinusQty=true` → `UnAudit`（带 `STK_InvCheckResult`）→ `Save` → `Submit` → `Audit` → `finally` 立即还原 `BD_STOCK.FAllowMinusQty=false` → 前端重新锁库与关账。

@@ -28,7 +28,7 @@ WHERE l.FOBJECTTYPEID = 'STK_OEMRECEIVE'   -- 或目标 FormId 的大写形式
 ORDER BY l.FDATETIME DESC;
 ```
 
-列名坑：`T_BAS_OPERATELOG` 的操作人是 **`FUSERID`**（没有 `FOPERATORID`），用户名取 `T_SEC_USER.FNAME`（没有 `FU_NAME`）。`FDATETIME` 是 UTC，+8h 才是北京时间。日志会同时留下「打开单据 / 列表查询 / 审核 / 反关闭」等动作，可用来还原是谁在什么时候操作的。
+列名坑：`T_BAS_OPERATELOG` 的操作人是 **`FUSERID`**（没有 `FOPERATORID`），用户名取 `T_SEC_USER.FNAME`（没有 `FU_NAME`）。`FDATETIME` 实测（2026-12-03）为服务器本地时间（北京时间），不要再 +8h。日志会同时留下「打开单据 / 列表查询 / 审核 / 反关闭」等动作，可用来还原是谁在什么时候操作的。
 
 ## 三、业务关闭的触发机制（受托加工材料收料单）
 

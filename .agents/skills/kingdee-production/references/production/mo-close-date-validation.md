@@ -34,3 +34,18 @@
 3. 按 Seq 逐行列出 `Qty / FinishDate / Status / StockInQua / NoStockIn`，再查 `PRD_INSTOCK`（`FMoBillNo='MO...'`）对照入库日期。
 4. `SFC_OperationReport` 的 MO 关联字段不是 `FMoBillNo/FMOBillNo`（分别报列名无效），按已知汇报单号 `FBillNo='GXHB...'` 反查存在性即可；不要在这上面纠缠。
 5. 结论只给可执行项：结案日期改到 `max(各待结行 FinishDate)` 或之后；想硬结到早于 FinishDate 的月份不可能，只能算完工月份。
+
+## 强制结案弹窗不显示「执行日期」排查（2026-12-01 实证）
+
+- 弹窗 `PRD_ForceClose`（插件 `MoBillForceClose`）中的 `FDate`（执行日期）是否显示，**不由角色功能权限或字段权限控制**，而由**个人级用户参数** `PRD_MO_BILLPARAM`（入口：生产订单列表顶部 `选项` → `参数设置`）中的 `FDateGenerateType`（显示名：**执行日期**，枚举 `920f569a-7a4c-470d-9944-efeb50ce68c2`）控制：
+  - `0` = **系统生成**（默认值，弹窗隐藏「执行日期」，仅显示「强制结案原因」）；
+  - `1` = **手工指定**（弹窗显示必填的「执行日期」）；
+  - `2` = **单据日期**。
+- 数据库只读核对路径：`T_BAS_USERPARAMETER`（`FPARAMETEROBJID='PRD_MO'` 且 `FKEY='UserParameter'`），读取 `FPARAMETERS` XML 中的 `<DateGenerateType>` 节点；修改动作会记录在 `T_BAS_OPERATELOG`（`FOBJECTTYPEID='PRD_MO_BILLPARAM'` / `FOPERATENAME='保存'`）。
+
+## WebAPI `ToFinish` 执行日期边界与跨月完工调整（2026-12-03 实证）
+
+- 实时调用 `APIParamService.GetExplanByOperationNumber({formId:'PRD_MO', opNumber:'ToFinish'})` 确认：标准 WebAPI `DynamicFormService.ExcuteOperation` 对 `ToFinish` 仅支持 `CreateOrgId / Numbers / Ids / PkEntryIds / UseOrgId / NetworkCtrl / IgnoreInterationFlag`，**不支持传入自定义执行日期**（无界面调用固定取服务器当前时间）。
+- `PRD_MOChange` 变更单明细（`T_PRD_MOCHANGEENTRY`）仅含计划完工日期 `FPLANFINISHDATE`，不包含实际完工日期 `FFINISHDATE`（该列仅存于 `T_PRD_MOENTRY_A`）。
+- 若跨月批量执行完工后需将完工日期调整到上月，处理前必须先逐行核对 `FSTATUS='5'`（未结案、未结算）、`FCLOSEDATE IS NULL`、开工日期 `FSTARTDATE` 及已审核生产入库单最后入库日期，排除实际入库已落在新月份的分录以免倒挂。
+- 标准路径为先按分录 `UndoToStart`（`5 → 4`），再由前端将个人参数 `DateGenerateType` 设为 `1`（手工指定）手工完工填日期；若因跨多单批量行过多无法前端操作，仅在用户对具体范围与目标日期明确授权后，按 `AGENTS.md` SQL 写入规范以事务 + 前值守卫 + 精确影响行数检查仅更新 `T_PRD_MOENTRY_A.FFINISHDATE`，并做数据库与 WebAPI `viewBill` 双重独立复查。

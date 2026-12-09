@@ -53,6 +53,7 @@ description: >-
 - `references/inventory-sales/delivery-pack-historical-backfill.md` — 新增包装类型历史补填
 - `references/inventory-sales/inventory-availability-check.md` — 发货通知单审核卡「预计可发量不足」排查
 - `references/inventory-sales/inventory-dimension-split.md` — 即时库存同物料拆行排查
+- `references/inventory-sales/inventory-reconciliation-mismatch.md` — 即时库存与物料收发明细表不一致排查与校对
 - `references/inventory-sales/material-safe-stock-check.md` — 物料安全库存核对
 - `references/inventory-sales/negative-stock-sop.md` — 负库存处理与 2026-07-08 案例；SQL 写入示例已标为历史禁用，不得直接运行
 - `references/inventory-sales/sales-chain-rebuild-verification.md` — 销售链重建后的核验参考

@@ -95,9 +95,14 @@
    - 工序汇报反审核报 `NullReferenceException` 时，核查 `T_SEC_DATARULE.FXML` 是否为空；
    - 销售变更单保存已成功但前端弹空引用，常为 `HighlightChangedFields` 读取历史版本的空 `T_SCM_BILLCHANGEVERSIONS.FJSONDATA` LOB；
    - 若旧基准库合并后历史期间的新增自定义列全空，可按底层页定向扫描回填，但须严格排除并保护上线后新录入或新修改的行。
-3. **业务流表 `T_BF_INSTANCE` 与归档表 `T_BF_INSTANCEHIS` 核查**：
+3. **业务流表 `T_BF_INSTANCE`、归档表 `T_BF_INSTANCEHIS` 与备份表 `T_BF_*BACKUP` 核查**：
    - 汇报/下推报 `构造实体视图DynamicObjectView失败：实体dataEntity不能为空`：核查 `T_BF_INSTANCEENTRY` 对应的 `T_BF_INSTANCE` 表头是否缺失；
-   - 汇报/下推报 `Violation of PRIMARY KEY constraint 'PK_BF_INSTANCE'`（`MoveInstToCurrTable`）：核查 `T_BF_INSTANCE` 与 `T_BF_INSTANCEHIS`（及 `ENTRY` / `AMOUNT` / `SNAP` 对应四表）是否存在主键重叠，按四表并集去重即可根治。
+   - 反审核/撤销/汇报/下推报 `Violation of PRIMARY KEY constraint 'PK_BF_INSTANCE'`（堆栈含 `BFHisDataRepository.MoveInstToCurrTable`）：除核查当前四表（`T_BF_INSTANCE` / `T_BF_INSTANCEENTRY` / `T_BF_INSTANCEAMOUNT` / `T_BF_INSTANCESNAP`）与归档四表（`T_BF_INSTANCE*HIS`）重叠外，**务必同步核查备份四表**（`T_BF_INSTBACKUP` / `T_BF_INSTENTRYBACKUP` / `T_BF_INSTAMOUNTBACKUP` / `T_BF_SNAPBACKUP`）与当前表、归档表的重叠。即便 `CURR ∩ HIS` 已清零，若 `T_BF_*BACKUP` 仍残留已活跃或已归档的实例，上游单据被追溯时 `MoveInstToCurrTable` 仍会尝试将其 `INSERT` 回当前表而撞 `PK_BF_INSTANCE`。
+   - **安全修复顺序（须先只读盘点并取得明确授权）**：
+     1. 统计三组四表的全部主键重叠（含子表按 `FINSTANCEID` 关联的孤儿重叠行）；
+     2. 检查 `T_BF_INSTENTRYBACKUP` / `T_BF_INSTAMOUNTBACKUP` / `T_BF_SNAPBACKUP` 中是否存在当前表或归档表缺失的路由/金额/快照子行（如有须先合并，避免删丢跟踪链）；
+     3. 检查 `T_BF_INSTANCE`（及 `T_BF_INSTANCEHIS`）中是否存在源头单据字段（`FFIRSTFORMID` / `FFIRSTBILLID` / `FFIRSTBILLNO`）为空或 `0` 而 `T_BF_INSTBACKUP` 有值的实例，删除备份行前先按需回填；
+     4. 先建备份表留存受影响行，再在单事务（`SET XACT_ABORT ON`）内执行合并、回填与四表去重，执行后通过数据库与 WebAPI 双重回查确认所有重叠归 `0` 且原单据可正常操作。
 4. **权限映射表重复行导致倒冲汇报大面积失败**：
    - 工序汇报审核触发自动倒冲时，若 `Cloud.log` 大量报 `dbo.@RoleId_udt1` 主键冲突，核查 `T_SEC_USERROLEMAP` 是否存在重复 `(FENTITYID, FROLEID)` 记录；备份后保留单行去重即可立刻恢复，无需重启 IIS。
 5. **编码规则死灰复燃导致生产订单无法开工（`MoToRelease`）**：
@@ -108,6 +113,7 @@
    - **区分正常业务与数据缺损**：受托加工/客供料生产订单所领物料单价与金额本就为 `0`，直接材料为 `0` 属正常；若自产订单已审核生产领料/补料单金额大于 `0` 但在成本计算单直接材料为 `0`，优先对比正常行与异常行在 `T_HS_OUTINSTOCKSEQ` 中的 `FPRODUCTDIMEID`。
    - **根因定位（本期维度缺失）**：底层恢复若损毁部分 `IDX_CB_PROORDERDIME` 非聚集索引页，会导致 `T_CB_PROORDERDIME` 缺失部分 `(PO, PRD_MO, FBILLENTRYID, FCOSTCENTERID)` 维度行。出库成本核算查不到维度即写 `FPRODUCTDIMEID = 0`，成本计算跳过该领料/补料行；费用归集表 `T_CB_EXPENSECOLLENTRY` 存在有生产订单号但 `FPRODUCTDIMEID = 0`（或对应 `T_PRD_MOENTRY` 缺失）时，亦会触发对应成本中心「生产费用未分配完成」警告。
    - **根因定位（期初直材/委外费蒸发）**：若成本计算单出现「期初在产品有直接材料/委外加工费，但本期完工与期末在产品均归零」，重点比对 `T_CB_COSTCALEXPENSEDETAIL`（`FENDINITKEY='0'`）与期初明细表 `T_CB_COSTMATTERIAL`（`FENDINITKEY='0'`）按 `FID` 汇总是否一致。若底层页洞导致 `T_CB_COSTMATTERIAL` 缺失整 `FID` 明细行，引擎将无法分配对应期初成本；可结合前期已审核领/补/退料单重建真实子料明细（委外项目按 `FEXPTYPE='2'` 1:1 重建），在单事务内通过 `Z_CB_CostMatterial` 顺序取号补齐并校验两表期初差额精确归 `0.00` 后，再由前端重跑成本计算。
+   - **根因定位（`GetTrackBillOfMaterialData` 报 `MERGE` 重复行异常）**：前端成本计算合法性检查提示「成本核算过程中出错」、`Cloud.log` 报错堆栈在 `BusinessDataService.GetTrackBillOfMaterialData` 抛出 `The MERGE statement attempted to UPDATE or DELETE the same row more than once.` 时，排查 `T_SFC_OPERPLANNING.FMONUMBER` 是否存在因底层恢复遗留的空值行；该空值会导致成本计算在 `T_CB_PROORDERDIME` 中为同一 `(FBILLENTRYID, FCOSTCENTERID)` 额外生成 `FPRODUCTNO` 为空的重复维度行，进而在 `T_CB_PROORDERINFO` 当期（`FACCTGID`）形成双 `FID` 触发 `MERGE` 冲突。确认业务明细表（`T_HS_OUTINSTOCKSEQ`、`T_CB_COSTMATTERIAL`、`T_CB_COSTCALEXPENSEDETAIL`、`T_CB_EXPENSECOLLENTRY` 等）未引用该空维度后，备份受影响行并在单事务内补齐 `T_SFC_OPERPLANNING.FMONUMBER`、删除 `T_CB_PROORDERINFO` 与 `T_CB_PROORDERDIME` 中的空单号重复行，完成后做数据库与 WebAPI 双重复查再重跑成本计算。
    - **最小风险修复**：对照 `T_CB_SFCINOUTPUTENTRY`、`T_PRD_PICKMTRLDATA`、`T_PRD_FEEDMTRLDATA` 与 `T_CB_EXPENSECOLLENTRY` 补齐缺失的 `T_CB_PROORDERDIME` 维度行（同步推进 `Z_CB_PROORDERDIME`）及缺失的 `T_PRD_MOENTRY`，**严禁直接修改 `T_HS_OUTINSTOCKSEQ` 或 `T_CB_COSTALLORESULTSEND`**；补齐后由财务在前端按标准流程重跑「出库成本核算 → 成本计算」自动回填。
 8. **1 字节 `varchar` 自定义列漏回填与生产订单展示入库数归零**：
    - **自定义列回填解码坑**：底层页批量回填自定义列时，若变长列按 `utf16le` 统一解码，1 字节奇数长度的 `varchar` 枚举列（如单字符下拉枚举）会静默返回空串而被遗漏；扫描与回填脚本须按物理列类型区分 `nvarchar`（`utf16le`）与 `varchar`（单字节 `latin1`），且仅守卫当前空值、绝不覆盖上线后新建或修改行。

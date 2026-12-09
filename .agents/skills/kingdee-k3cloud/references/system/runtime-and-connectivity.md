@@ -37,7 +37,7 @@ console.log(rows);
 - **运行时**：Bun（`bun`），优先 JS/TS，尽量不用 Python
 - **WebAPI**：`K3CloudWebAPI` 内网/外网并行探测后 `AuthService.ValidateUser`
 - **凭据**：保存在本地未跟踪的 `k3cloud.local.json`（参考 `k3cloud.local.example.json`），由 `k3cloud.js` 加载；严禁将真实凭据硬编码进公开脚本或文档，也不要在聊天里复述密码
-- **DB**：SQL Server 常量由 `lib/k3/index.js`（底层 `k3cloud.js`）统一导出（`K3_DB_*`）；正式单据禁止擅自 SQL 写（见 `AGENTS.md`）。只读脚本连库用 `mssql.connect({ server: K3_DB_HOST, user: K3_DB_USER, password: K3_DB_PASS, database: K3_DB_NAME, options: { encrypt: false, trustServerCertificate: true }, requestTimeout: 60000 })`——**不要开 `encrypt: true`**：tls 要求 `options.serverName` 而不能是 IP，直接报 `Setting the TLS ServerName to an IP address is not permitted` 连不上（除非另传 `options.serverName`）。传参必须用 `new mssql.Request().input(...)`——`mssql.query(sql, [params])` 会报 `Must declare the scalar variable`；库内查到的 GUID/编码可直接内联拼接（值不来自用户输入）。
+- **DB**：SQL Server 常量与自动切换连接函数由 `lib/k3/index.js` 统一导出（`connectK3Db`、`K3_DB_HOST`、`K3_DB_PORT`、`K3_DB_HOST_EXTRANET`、`K3_DB_PORT_EXTRANET`、`K3_DB_USER`、`K3_DB_PASS`、`K3_DB_NAME`）；正式单据禁止擅自 SQL 写（见 `AGENTS.md`）。只读脚本连库优先直接调用 `const pool = await connectK3Db()`（可按需传 `{ database: "msdb", requestTimeout: 60000 }`），其内部按**内网优先（短超时 TDS 握手）→ 外网自动回退**尝试，默认设置 `encrypt: false, trustServerCertificate: true`，并在 `pool.k3Endpoint` 返回实际命中的端点。若手动调用 `mssql.connect`，**不要开 `encrypt: true`**：tls 要求 `options.serverName` 而不能是 IP，直接报 `Setting the TLS ServerName to an IP address is not permitted` 连不上（除非另传 `options.serverName`）。传参必须用 `new mssql.Request().input(...)`——`mssql.query(sql, [params])` 会报 `Must declare the scalar variable`；库内查到的 GUID/编码可直接内联拼接（值不来自用户输入）。
 
 ## 数据库连接失败与外网复测（2026-11-07）
 

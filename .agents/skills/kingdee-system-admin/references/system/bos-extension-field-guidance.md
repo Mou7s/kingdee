@@ -17,6 +17,7 @@
 - 科目（`BD_Account`）审核服务插件：新增 `5101.*` 自动同步至费用引入方案（2026-11-10 端到端实测）
 - 销售订单明细备注跨单同步服务插件（`SAL_SaleOrder` → `PRD_MO` / `SFC_OperationPlanning`，2026-11-17 实测）
 - 自定义基础资料/单据 BOSIDE 运维与 WebAPI 协作要点（2026-11-20 实测）
+- 下拉列表（`ComboField`）必填未设默认值却自动填第一项的引擎机制（2026-12-08 实测）
 
 
 ## 业务目标（2026-09-04）
@@ -188,3 +189,21 @@ FROM T_META_OBJECTTYPE WHERE FID='SAL_OUTSTOCK' OR FBASEOBJECTID='SAL_OUTSTOCK' 
 2. **V9.0 BOSIDE 云账号交互登录限制**：`Kingdee.BOS.IDE.exe` V9.0 在入口强制禁用无界面 `NoUILogin` 并走 `frmCloudLogin`，且当服务端 `isAllowCloudIDE=False` 时无网页设计器，须由人工完成云账号交互登录，严禁绕过认证。
 3. **受组织控制策略管理的自定义基础资料 WebAPI 保存前置**：启用基础资料组织控制并绑定权限对象后，未获该权限对象授权的非管理员调用 WebAPI `Save` 会报「使用组织/创建组织是必填项」；应以 `Administrator` 执行初始化写入，或先经 `SEC_FuncPermissionInfo` 赋权并重存 `SEC_User` 刷新缓存。
 4. **BOSIDE 自定义对象标准收尾清单**：保存建表后必须执行 `编辑(E) → 权限控制设置 → 初始化权限对象 → 操作权限控制 → 自动匹配` 并再次保存；发布到主控台须同时勾选 `桌面端` 与 `浏览器`（`T_META_CONSOLEDETAIL.FSTATUS='1'` 且 `FHTMLSTATUS='1'`，否则 Web HTML5 端不显示）；最后全部签入。
+
+## 下拉列表（`ComboField`）必填未设默认值却自动填第一项的引擎机制（2026-12-08 实测）
+
+排查“下拉列表字段没有配置默认值，但新增单据时界面却默认填了第一项”时，**绝不能只查 `<DefValue>`、单据类型字段控制、用户参数或 SQL `DEFAULT` 就断言“没有默认值”**。
+
+- **已验证引擎规则（`Kingdee.BOS.Core.dll`）**：
+  - `ComboField` 元数据存在属性 **`MustInputDefNull`（`Int32`，默认值 `0`）**，对应 BOSIDE 字段属性 **「必录显示空白行」**（说明：“必录的前提下，可以设置下拉列表为空，强制手动选值”）。
+  - 服务端 `AbstractDefaultValueCalculator.ApplyNomalMustInputFieldDefaultValue` 在单据初始化/新增行时，若下拉字段同时满足 **`<MustInput>1</MustInput>`（必录）**、**无 `<DefValue>`**、且 **`MustInputDefNull = 0`（XML 中未显式配置 `<MustInputDefNull>1</MustInputDefNull>`）**，引擎会自动读取绑定枚举中有效项按 `FSEQ` 排序的**第一项（`Items[0].Value.Trim()`）**并调用 `IDynamicFormModel.SetValue` 预填。
+- **排查核对要点**：
+  1. 读取 `T_META_OBJECTTYPE.FKERNELXML` 中该 `<ComboField>` 完整节点，同时检查 `<DefValue>`、`<MustInput>` 与 `<MustInputDefNull>` 三个节点；缺省 `<MustInputDefNull>` 等价于 `0`，与 `<MustInput>1</MustInput>` 组合即触发自动填首项。
+  2. 同步查 `T_META_FORMENUMITEM` 的 `FSEQ` 顺序与 `FINVALID` 状态，确认排序第一的有效枚举项。
+  3. 若需同时排查历史变更与非元数据来源，可一并查 `T_BAS_USERPARAMETER`、`T_BAS_FORMPARAMETER`、`T_BAS_BILLTYPEFLDCTL`、`T_BAS_IMPORTTEMPLATESETS` 及操作日志 `T_BAS_OPERATELOGBK`。
+- **治理路径**：
+  - 希望强制人工选择、不自动带第一项：在 BOSIDE 中勾选该下拉字段的 **「必录显示空白行」（`<MustInputDefNull>1</MustInputDefNull>`）**。
+  - 希望按单据类型区分默认值（如某单据类型默认选第 2 项）：在单据类型字段控制（`T_BAS_BILLTYPEFLDCTL`）或 BOS 中为目标单据类型显式配置对应默认值。
+- **V9.0.434.12+ 补丁保存旧扩展表单避坑（2026-12-08 实测）**：
+  - 补丁在 `MetadataService.SaveForIDEV9` 中新增 `ValidatePyScriptSecurity`（内置 41 个禁止类型黑名单，防范 IronPython RCE/勒索风险），保存含既有 Python 插件的扩展表单时会全量复检。
+  - 若旧 Python 插件引用了 `System.Threading.Thread`（如 `Thread.CurrentThread.ManagedThreadId`），会报 `Python 插件脚本中引用了被禁止的不安全类型，保存被拒绝`；可删除 `from System.Threading import Thread` 并改用 `Environment.CurrentManagedThreadId`（`Environment` 在 `from System import *` 中且不在黑名单内）通过校验。

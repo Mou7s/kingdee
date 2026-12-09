@@ -436,6 +436,14 @@ IsDeleteEntry 必须为 false
 不要提交整张 TreeEntity 重建 BOM
 ```
 
+#### 追加新子项分录（如倒冲包材）的字段顺序（已验证 2026-12-08）
+
+通过 `DynamicFormService.Save`（`IsDeleteEntry: false`）向已有 BOM 追加 `FTreeEntity` 新行时，JSON 字段按顺序触发值更新，必须遵守以下顺序与大小写：
+
+- `FMATERIALIDCHILD` 必须排在 `FISSUETYPE`、`FBACKFLUSHTYPE`、`FOverControlMode` 之前，否则子项值更新会覆盖发料方式为默认 `3` 并清空倒冲时机；
+- `FSUPPLYORG` 必须排在 `FSTOCKID` 之前，否则报「请先录入发料组织(FSUPPLYORG)的内容」；
+- 超发控制方式在 Save 中键名为 `FOverControlMode`（`viewBill` 返回 `OverControlMode`），变动损耗率在 `viewBill` 中返回 `FSCRAPRATE`。
+
 ### 7.5 保存后立即回查
 
 ```js

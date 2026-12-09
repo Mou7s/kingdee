@@ -19,3 +19,12 @@
 ## 记录与验收
 
 记录每组的代表计划号、`FOperStatus` 原码、Push 结果和金蝶原始错误文本。最终验收仍需逐条核对：测试汇报恰有一张且为 `C`、`FQuaQty/FFinishQty` 等于对应包装已审核分录合计、测试台账同步、无本次遗留的 A/Z 空草稿，且包装及其他已有汇报未被修改。
+
+## 扩展规则校验：`FTransInQty > 0` 与漏反写排查（2026-12-08）
+
+- **已验证规则**：本账套 `SFC_OperationPlanning -> SFC_OperationReport` 存在扩展转换规则（`T_META_CONVERTRULE` 重写 `ConvertFilterPolicy`），在基础条件之外额外校验「上个工序已经完成交料」：`t2.FSeq = '1' or FTransInQty > 0 or FProDepartmentId = '<豁免部门ID>'`。当非首道工序且非豁免部门的目标行 `FTransInQty = 0` 时，前端点「下推」会直接报「不符合下推条件」。
+- **排查路径**：
+  1. 用 `viewBill("SFC_OperationPlanning", fid)` 及数据库只读查询 `T_SFC_OPERPLANNINGDETAIL_B` 核对目标工序的 `FTRANSINQTY/FTRANSINBASEQTY/FTRANSINHEADQTY`、`FTRANSOUTQTY`、`FTRANSSELQTY` 与 `FFINISHLOWERLIMIT`。
+  2. 对照 `T_SFC_OPERATIONTRANSFER`（`FDOCUMENTSTATUS='C'`，关联 `_A.FINOPERID` / `_A.FOUTOPERID` 与 `_B.FTRANSFERQTY`）做全量或邻单对账，区分「前序未转移」「转移单未审核」与「已审核转移单但目标行漏反写」。
+  3. 若发现已审核转移单而目标行 `FTRANSINQTY = 0`，同时检查 `FFINISHLOWERLIMIT`、`FREALPREPARESTARTTIME` 及相邻物理页，判断是否为灾备补表遗漏导致的静态历史脏数据（区别于数据库持续损坏或业务插件缺陷）。
+- **处理边界**：当目标行 `FTRANSINQTY` 已经为 `0` 时，常规“反审核再重新审核转移单”不仅可能被已关账期间（`T_STK_CLOSEPROFILE`）拦截，还会因反审核扣减 `0` 而报错或产生负值；确认属于静态历史脏数据后，须取得用户明确范围授权，按 `AGENTS.md` SQL 写入规范使用默认 dry-run、前值守卫、单事务脚本补齐转入/转出/选单三口径数量及按同工艺路线核对的 `FFINISHLOWERLIMIT` / `FOPERSTATUS`，改后以 DB 与 WebAPI `viewBill` 双重复查。

@@ -298,3 +298,11 @@ FDate>='YYYY-MM-DD' and FDate<'YYYY-MM-DD+1' and FDestStockId.FNumber='CTK08'
 - **改 BOM 前必须先辨别工艺路线与多版本 BOM**：点胶工艺路线（如 `RT000041`，含 `20 银胶固化`、`30 PLASMA`）焊线=`40`、模压=`50`；点锡工艺路线（如 `RT000039`）焊线=`20`、模压=`30`。若根因是「点胶版 BOM 被刷新进了点锡工艺路线的订单」，**只需修正该订单的 `PRD_PPBOM`，不要修改点胶版 BOM 本身**，否则会影响后续按点胶工艺路线新下的订单。
 - **元数据与修改写法**：`ENG_BOM` 子项实体 `FTreeEntity`、工序号字段 `FOPERID`；`PRD_PPBOM` 子项实体 `FEntity`、工序号字段 `FOperID`。已有其他工序领料记录的 `PRD_PPBOM`（如 `OperID=10` 已领料），只要目标修改行未领料/未选单（`PickedQty=0 && SelPickedQty=0`），可直接走 `UnAudit → Save(IsDeleteEntry="false", NeedUpDateFields=["FOperID"], 仅传目标 FEntryID + FOperID) → View 回查 → Submit → Audit → View 验 C`；不得盲目重展全单以免覆盖已领料行或历史变更行。
 - **实测案例（2026-11-27）**：`MO261009026`（`FID=126300`，工艺路线 `RT000039` 点锡）最初挂接 `NBM0750082_V1.0`（后维护为点胶版，`40/50`；另建有 `V1.1` 点锡版 `20/30`），2026-11-27 14:14 经「BOM更新生产用料清单」将 `40/50` 刷入 16 张 PPBOM 导致焊线/模压无法领料。经用户授权修正 16 张 PPBOM（`40→20`、`50→30`）并全部恢复 `C`；此前误同步修改的 `NBM0750082_V1.0` 经用户确认后恢复为 `40/50` 并验 `C`。工具 `scripts/scratch/2026-11/fix_mo261009026_operid.js`、`restore_bom_nbm0750082_v10.js`，证据 `output/mo261009026-operid-fix/`。注：若目标工序已处于 `OperStatus=5`（完工），前端工序领料平台是否仍受完工状态限制须以实际前端领料结果为准。
+
+### 生产订单（返工单 `SCDD02_SYS`）选不到工艺路线排查要点（2026-12-01）
+
+- **通用工艺路线现状**：本账套有效 `ENG_Route`（2026-12-01 查实全部 30 条）均不绑定具体物料、物料分组或 BOM（`FMATERIALID=0`、`FMATERIALGROUPID=0`、`FBOMID=0`），仅绑定生产部门 `FPRODEPARTMENTID`（如塑封部/玻封部）。BOM 上的自定义字段 `T_ENG_BOM.F_UFDEFAULTROUTE` 存的是正常生产路线，销售订单下推返工单 `SCDD02_SYS`（`PRD_SALEORDER2MO`）不会自动带出生产车间与工艺路线；`SCDD02_SYS` 启用工序跟踪，空工艺路线无法正式保存（WebAPI 下推加 `IsDraftWhenSaveFail="true"` 会落为暂存 `Z`）。
+- **两项必查点**：
+  1. **行上先选「生产车间」**：空车间时直接点工艺路线易选不到；选完车间后系统按车间自动匹配工艺路线，且会默认抓该车间最新一条（内码最大，如点锡 TOLL），须手动改选目标返工工艺路线（如塑封返工 `RT000032`、玻封返工 `RT000035`）。
+  2. **用户单据选项「工艺路线范围」**：生产订单「选项 → 业务参数 → 工艺路线范围」（表 `T_BAS_USERPARAMETER`，`FPARAMETEROBJID='PRD_MO'`，XML 节点 `<RouteScope>`）必须为 **`所有物料`（`C`）**；若为 `本物料` 或 `物料组`，因通用工艺路线不绑物料/物料组，F7 过滤结果为空。
+  3. **单据类型字段控制对照**：`T_BAS_BILLTYPEFLDCTL` 中 `FENABLED` 为「新增时不可维护」、`FEDITENABLED` 为「修改时不可维护」。普通生产 `SCDD05_SYS` 将 `FWorkShopID`/`FRoutingId` 设为 `1/1`（锁定），返工生产 `SCDD02_SYS` 为 `0/0`（可维护）；下推时应在目标单据类型弹窗直接选 `汇报入库-返工生产`，避免先推普通单再改单据类型残留锁定态。

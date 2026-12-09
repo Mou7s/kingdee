@@ -54,7 +54,7 @@
 
 ## 三、代码与仓库约定
 
-- WebAPI 操作优先使用 Bun + JavaScript/TypeScript；新脚本优先从 `lib/k3/index.js` 导入 `K3CloudWebAPI`、`FORMS`、状态常量和工具函数。
+- 所有金蝶 WebAPI 脚本（含 `scripts/scratch/` 临时脚本）一律使用 Bun + JavaScript/TypeScript，并从 `lib/k3/index.js` 导入 `K3CloudWebAPI`、`FORMS`、状态常量和工具函数，禁止用 Python 另起 HTTP 客户端绕过客户端安全拦截；若本机未检测到 `bun`，先提示或安装后再执行，不得静默回退为 Python。Python 仅限明确依赖其生态的非 WebAPI 场景（如 BOSIDE IronPython 插件、`python-docx` 文档转换、Win32/OCR 工具）。
 - 稳定或重复使用的逻辑放在 `scripts/tools/`；一次性探测放在 `scripts/scratch/YYYY-MM/`；固定对象、固定期间和历史修复脚本放在 `scripts/cases/`，本地测试放在 `scripts/tests/`；旧环境历史脚本可保留在 `scripts/bun_test/`，不要把临时代码放在根目录。
 - 新增表单或字段时，同步更新 `.agents/skills/kingdee-k3cloud/references/system/k3cloud-form-ids.md` 或 `.agents/skills/kingdee-k3cloud/references/system/k3cloud-fields-reference.md`，并注明来源或验证范围。
 - 不在文档、示例、日志和导出文件中复制凭据。连接凭据统一保存在本地未跟踪的 `k3cloud.local.json`（约定见 [.agents/skills/kingdee-k3cloud/references/system/project-conventions.md](.agents/skills/kingdee-k3cloud/references/system/project-conventions.md)）；不要在本次任务中擅自扩大凭据管理范围。

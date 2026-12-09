@@ -29,9 +29,9 @@
 
 ## 4. 操作日志：谁在什么时候做了什么、为什么失败
 
-- `T_BAS_OPERATELOG`：用户列是 `FUSERID`（join `T_SEC_USER.FUSERID → FNAME`），**没有 `FCURRENTUSERID`**；`FDATETIME` 为 UTC，+8h 才是北京时间。
+- `T_BAS_OPERATELOG`：用户列是 `FUSERID`（join `T_SEC_USER.FUSERID → FNAME`），**没有 `FCURRENTUSERID`**；`FDATETIME` 实测（2026-12-03 对照截图水印与当前时间核验）存的是服务器本地时间（北京时间），**不要再 +8h**。
 - 失败的删除/反审核会留下一条 `FDESCRIPTION` 含单号和失败原因的记录（如「…不允许对作废状态的单据进行操作」）。先看这条，再去核对单据状态，不要凭单据状态反推操作。
-- **`FINTERID` 是 int 列**：不带 `FOBJECTTYPEID` 的全表检索会因其他对象类型存字符串而报 `Conversion failed when converting the varchar value … to data type int`。查询要么同时限定 `FOBJECTTYPEID`，要么改用 `FDESCRIPTION LIKE '%单号%'`。`T_BAS_OPERATELOGBK` 同列名、同样的坑。
+- **`FINTERID` 存的是字符串（`nvarchar`）**：若写成 `FINTERID = 148641`（整数比较）会触发隐式转 int，遇到其他对象类型的 GUID 会报 `Conversion failed when converting the varchar value … to data type int`。查询应写成字符串比较（`FOBJECTTYPEID = 'SAL_SaleOrder' AND FINTERID = '148641'`），或用 `FDESCRIPTION LIKE '%单号%'`。`T_BAS_OPERATELOGBK` 同列名、同样的坑。
 
 ## 5. 单号模糊匹配
 
