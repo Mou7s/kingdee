@@ -24,7 +24,6 @@ clr.AddReference("Kingdee.BOS.DataEntity")
 
 from System import *
 from System.Data import *
-from System.Threading import Thread
 from Kingdee.BOS import *
 from Kingdee.BOS.Core import *
 from Kingdee.BOS.Core.DynamicForm import *
@@ -55,7 +54,7 @@ _SYNCING_THREADS = set()
 
 
 def _tid():
-    return Thread.CurrentThread.ManagedThreadId
+    return Environment.CurrentManagedThreadId
 
 
 def _raw_text(val):
