@@ -28,7 +28,8 @@ const batchRule = get("--batch-rule", "PHBM004");
 const over = Number(get("--over", "500"));
 const short = Number(get("--short", "5"));
 const taxRate = get("--tax", "SL02_SYS");
-const workshop = get("--workshop", spec.includes("LL-") ? "BM000015" : "BM000005");
+const isGlassPkg = /\bLL-/i.test(spec);
+const workshop = get("--workshop", isGlassPkg ? "BM000015" : "BM000005");
 
 if (!number || !name) {
   console.error("缺少必填参数: --number <编码> --name <名称>");
