@@ -9,6 +9,7 @@
 - 5. 只读取证助手
 - 6. 交付形态
 - 7. 已审核销售出库单修改编号
+- 8. 支付防重管控与 WebAPI FBillNo 必录规则
 
 
 ## 1. 先取操作定义，不要猜 opNumber
@@ -128,3 +129,40 @@ if (forbidden.test(q)) { console.error("拒绝执行：本工具只允许 SELECT
 - 同日用户明确授权反作废后删除：实时 dry-run 仍为 D/B，`executeOperation('SAL_SaleOrder','UnCancel',{Ids:'145230'})` 被 WebAPI 拒绝，原文「销售订单没有此接口，请通过WebAPI在线参考确认此接口是否存在。」；独立 View 确认仍 D/B，未继续删除。不得把工序汇报的 `UnCancel` 可用性套用于销售订单；该表单内核元数据未命中 `UnCancel`，尚未验证其他有效 WebAPI 路径。当时建议人工反作废属于未充分验证的处理建议，不能据此确认前端已配置该按钮或有效操作。证据：`output/sale-order-XSDD034943-after-uncancel-attempt.json`。
 
 - 同日用户要求联网纠错：金蝶社区原作者示例 https://vip.kingdee.com/article/208898552251089408 使用 `Uncancel`。在相同订单实时 dry-run 后按该编码调用仍返回「销售订单没有此接口」；独立 View 仍 D/B。当前 `SAL_SaleOrder` 差量及其 `BOS_BillModel` 模板均未找到反作废操作定义；已找到销售订单 `Cancel`，其操作类型为状态转换，不能将作废操作当反作废调用。证据：`output/sal-saleorder-kernel.xml`、`output/bos-billmodel-kernel.xml`、`output/sale-order-XSDD034943-after-case-check.json`。结论限于本次两种操作编码和已检查的定义，未证明所有 WebAPI 路径不可用，也未验证前端可直接反作废。若需配置，应在 BOS 的销售订单上核实反作废操作及按钮绑定、状态转换 `FCancelStatus B → A`、前值/权限/校验/插件，并在既有授权范围外的表单配置改动前另行确认。
+
+## 8. 支付防重管控与 WebAPI FBillNo 必录规则
+
+> 核验时间：2026-12-12。依据：金蝶官方知识库《单据防重配置》（`740271001971014400`）、《支付业务规范》（`703180951047624960`）、《异构系统接入规范》（`703317773992324352`）及 V9.0 企业版元数据与只读 SQL 核验。适用于公有云及本地部署企业版/标准版（安装平台整合补丁后生效）。
+
+### 8.1 36 种受控单据分类清单
+
+以下 36 种单据同时受 **`FBillNo`/唯一号 WebAPI 必录管控** 与 **10 分钟重复报文拦截** 约束（销售类如 `SAL_OutStock`/`SAL_DeliveryNotice`、生产类 `PRD_*`/`SFC_*`、其他出库 `STK_MisDelivery`、采购申请 `PUR_Requisition`、成本 `CB_*` 及基础资料 `BD_*` 均不在内）：
+
+- **资金/出纳/银企类（24 种）**：付款单（`AP_PAYBILL`）、付款退款单（`AP_REFUNDBILL`）、收款单（`AR_RECEIVEBILL`）、收款退款单（`AR_REFUNDBILL`）、银行对账单（`CN_BANKACNTSTATE`）、银行转账单（`CN_BANKTRANSBILL`）、应付票据（`CN_BILLPAYABLE`）、应付票据结算单（`CN_BILLPAYSETTLE`）、应收票据、应收票据结算单、现金存取单、内部账户调整单、手工日记账（`CN_JOURNAL`）、付款申请单（`CN_PAYAPPLY`）、应收票据拆分单、资金下拨单、资金调拨单、资金上划单、联动支付单、付款结算单、收款结算单、调拨还款单、银行付款单、接收银行交易明细单据。
+- **应收应付类（4 种）**：应付单（`AP_Payable`）、其他应付单（`AP_OtherPayable`）、应收单（`AR_receivable`）、其他应收单（`AR_OtherRecAble`）。
+- **费用报销类（4 种）**：费用申请单、出差申请单、费用报销单、差旅费报销单。
+- **采购供应链类（4 种）**：采购订单（`PUR_PurchaseOrder`）、收料通知单（`PUR_ReceiveBill`）、采购入库单（`STK_InStock`）、采购退料单（`PUR_MRB`）。
+
+### 8.2 两种合规传值方式（WebAPI 新增受控单据）
+
+到期自动启用“WebAPI必录”后，通过 WebAPI 新增上述 36 种单据必须满足以下二选一，否则留空 `FBillNo` 将被拦截：
+
+1. **方式一（直接传 `FBillNo`）**：在 `DynamicFormService.Save` 的 `Model` 中直接传入第三方系统的唯一单据编号至 `FBillNo`，不依赖星空自动编码。
+2. **方式二（保留星空编码规则自增长 `FBillNo`）**：
+   - 在 BOS 设计器对应单据的**单据头**新增长度 **≤ 200** 的文本类型自定义字段（API 集成唯一号）；
+   - 在 `BOS_PreventDuplicateSubmit`（新增单据防重复配置）中新增一条规则，选择该自定义字段，勾选 **`WebAPI必录`** 与 **`为空不校验`**（避免客户端手工录单留空被拦截）；
+   - **保留原预置 `FBillNo` 规则且不勾选 `WebAPI必录`（无需删除）**。
+
+运行时机制要点：仅对开启后首次新增保存的数据做防重校验；保存后修改参照字段会同步更新防重记录表并校验；暂存（`Draft`）时若参照字段非空也会更新防重记录表；规则保存后参照字段锁定不可改，更换须重新新增。无外部系统对接的账套，管理员可在“新增单据防重复配置”列表全选预置单据执行“批量启用WebAPI必录”以消除到期提醒弹窗，不影响客户端手工录单与标准下推。
+
+### 8.3 随补丁即时生效规则（不等 3 个月缓冲期）
+
+- **10 分钟重复报文拦截**：上述 36 种单据 10 分钟内通过 WebAPI 重复提交相同报文，第二次直接拦截；异构集成建议显式开启 `ValidateRepeatJson: true`。
+- **核心反写规则禁止禁用**：应收应付保存/审核反写、收付款类反写上游关联金额等预置反写规则禁止禁用。
+- **禁止 `IsAutoSubmitAndAudit: true`**：异构/支付相关单据调用 WebAPI `Save` 时禁止开启 `IsAutoSubmitAndAudit: true`（`k3cloud.js` 已对 `AP_PAYABLE` 实施客户端硬拦截）；采购链 API 生成收料/入库/退料时应携带采购订单号及行 ID，优先采用标准 `Push`。
+
+### 8.4 只读核查表
+
+- **防重配置主表**：`T_BOS_PREVENTDPSUBMIT`（多语言表 `T_BOS_PREVENTDPSUBMIT_L`，表单 `BOS_PreventDuplicateSubmit`），可只读核查预置规则（`FISPRESET='1'`）、校验字段（`FVALIDATEFIELD`）、为空不校验（`FNOCHECKEMPTY`）及启用/状态列。
+- **自动启用到期日配置**：`T_BAS_MODELEXTSETTINGENTRY`（`FID='687dded33750c8'`），各受控表单对应 `<FormId>.FBILLNO` 的 `FVALUE` 为 `YYYYMMDD` 生效日期。
+- **未验证边界**：`BatchSave`、`Push` 及存量局部更新（`FID > 0` 且不修改校验字段）在开启 `WebAPI必录` 后的实际拦截行为，变更前应在测试账套实测确认。

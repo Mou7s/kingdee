@@ -442,7 +442,9 @@ IsDeleteEntry 必须为 false
 
 - `FMATERIALIDCHILD` 必须排在 `FISSUETYPE`、`FBACKFLUSHTYPE`、`FOverControlMode` 之前，否则子项值更新会覆盖发料方式为默认 `3` 并清空倒冲时机；
 - `FSUPPLYORG` 必须排在 `FSTOCKID` 之前，否则报「请先录入发料组织(FSUPPLYORG)的内容」；
-- 超发控制方式在 Save 中键名为 `FOverControlMode`（`viewBill` 返回 `OverControlMode`），变动损耗率在 `viewBill` 中返回 `FSCRAPRATE`。
+- 超发控制方式在 Save 中键名为 `FOverControlMode`（`viewBill` 返回 `OverControlMode`），变动损耗率在 `viewBill` 中返回 `FSCRAPRATE`；
+- 批量反审核前须前置过滤「父项或任意既有子项物料处于未审核（`FDOCUMENTSTATUS<>'C'`）或已禁用（`FFORBIDSTATUS<>'A'`）」的历史 BOM，否则反审核后金蝶同时拦截 `Save` 与 `Submit`，导致单据无法自动恢复 `C` 状态（2026-12-12 `NAS0030002_V1.1` 实证）；
+- **倒冲发料方式选型（已验证 2026-12-17）**：若采用「仓库自主整箱调拨至线边仓 + 定期从线边仓倒冲扣料」，BOM 子项必须设 `FISSUETYPE='2'`（直接倒冲）而非 `'4'`（调拨倒冲）；实测 `FISSUETYPE='4'` 下推 `PRD_PPBOM` 时会把 BOM 的 `FSTOCKID` 写入 `FSRCTRANSSTOCKID`（拨出仓库）而将 `FSTOCKID`（倒冲扣料仓库）留空。
 
 ### 7.5 保存后立即回查
 

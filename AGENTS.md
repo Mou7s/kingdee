@@ -58,6 +58,7 @@
 - 稳定或重复使用的逻辑放在 `scripts/tools/`；一次性探测放在 `scripts/scratch/YYYY-MM/`；固定对象、固定期间和历史修复脚本放在 `scripts/cases/`，本地测试放在 `scripts/tests/`；旧环境历史脚本可保留在 `scripts/bun_test/`，不要把临时代码放在根目录。
 - 新增表单或字段时，同步更新 `.agents/skills/kingdee-k3cloud/references/system/k3cloud-form-ids.md` 或 `.agents/skills/kingdee-k3cloud/references/system/k3cloud-fields-reference.md`，并注明来源或验证范围。
 - 不在文档、示例、日志和导出文件中复制凭据。连接凭据统一保存在本地未跟踪的 `k3cloud.local.json`（约定见 [.agents/skills/kingdee-k3cloud/references/system/project-conventions.md](.agents/skills/kingdee-k3cloud/references/system/project-conventions.md)）；不要在本次任务中擅自扩大凭据管理范围。
+- **`git push` 前必须先更新文档（2026-12-17 用户约定）**：每次向远程仓库 `git push` 之前，必须先核对本次待推送变更，将新增或改动的 CLI 工具、BOSIDE 插件、表单字段、项目约定与业务排障流程同步更新到 `README.md`、`.agents/skills/` 对应技能/参考文档及 `project-map.md` 等相关文档，确保代码与文档一致后再提交并推送。
 - 代码和文档完成后，至少运行 `bun run test:safety`、`git diff --check`；改动技能或参考文档时一并运行 `bun scripts/tools/audit_skill_routes.js` 与 `bun test ./scripts/tests/audit_skills.test.js`；实时数据任务还要完成执行后复查。
 
 ## 四、参考定位

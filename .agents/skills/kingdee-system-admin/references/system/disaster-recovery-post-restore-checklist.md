@@ -70,7 +70,7 @@
 
 ## 六、底层页恢复后的全库双向完整性与库存校对
 
-当数据库经历头部页损坏（如勒索头部加密后以旧基准库合并恢复）时，常规主表孤儿检查会遗漏多类隐性缺损，须按以下 4 项做全库收口：
+当数据库经历头部页损坏（如勒索头部加密后以旧基准库合并恢复）时，常规主表孤儿检查会遗漏多类隐性缺损，须按以下 5 项做全库收口：
 
 1. **全库主子表双向扫描（覆盖非 `*ENTRY` 命名表与全部 `*FIN` 子表）**：
    - 除“有明细无表头”外，必须反向扫描“**有表头无明细**”，且匹配规则须同时覆盖 `*DATA` 主分录表（如 `T_PRD_PICKMTRLDATA`、`T_PRD_FEEDMTRLDATA`）、无 `*ENTRY` 结构的流转表（`T_SFC_OPERATIONTRANSFER` 及 `_A/_B/_C/_D`）以及全部 `T_*FIN` 财务子表。
@@ -81,8 +81,16 @@
 3. **标准「即时库存校对」与死配置排坑**：
    - 若 `T_STK_INVENTORY` 部分数据页受损导致已清零历史物料滞留在旧备份余额（表现为 `T_STK_INVENTORY.FUPDATETIME` 停在旧备份日、但 `T_STK_INVBAL` 最新关账结存与 `T_STK_INVENTORYLOG` 净结余均为 `0`），**禁止直接 SQL 改 `T_STK_INVENTORY`**，应直接在前端执行标准「**即时库存校对**」（若最新关账结存本身准确，无需反关账；可先填单个测试物料验证后再清空物料范围全量执行）。
    - 若「即时库存校对」报 `Invalid object name '<自定义表>'`，核查 `T_BAS_UPDATESTOCKSETTING.FHEADTABLENAME` 是否残留已删除自定义表单的死规则（确认元数据、物理表与 `T_STK_INVENTORYLOG` 均为 `0` 后备份清理即可）。
-4. **外部增量同步系统刷新**：
+4. **合并旧基准库复活已删业务子行（应收收款计划/分录）**：
+   - 现象：已核销的应收单在「应收收款手工核销」仍显示未核销；同一单据的 `T_AR_RECEIVABLEPLAN` 出现相同 `FSEQ` 两行（旧行为 `FWRITTENOFFSTATUS='A'`、到期日为改期前日期，新行为 `'C'`/已核销），或同单 `T_AR_RECEIVABLEENTRY` 出现 `FSEQ` 重复、分录合计≠表头金额。
+   - 判定：查 `msdb.dbo.restorehistory` / `backupset` 确认恢复来源与基准库日期；残留行 `FENTRYID` 常集中在同一连续 ID 段（即基准库当时的批次）。分录级新旧并存无法由正常业务产生，可作根因佐证。
+   - 处理：不可只删计划行；先用旧 `.bak` 还原临时库比对，再按分录/计划/核销记录三方核对后单事务清理，避免把仍需保留的旧版金额删掉。
+5. **外部增量同步系统刷新**：
    - 底层补回历史单据主表或分录后，单据 `FModifyDate` / `FApproveDate` 仍为历史日期，依赖时间戳增量的外挂/BI 同步任务不会自动拉取，补库完成后须触发一次**全量同步**。
+6. **总账余额表 `T_GL_BALANCE` 期间缺行**：
+   - 现象：科目余额表某科目/核算维度显示有余额，但明细账已平；科目余额表期末与存储 `FENDBALANCE` 不一致。
+   - 归因：恢复后个别期间的余额行整体或按维度缺失；报表按区间余额行累计发生额计算期末，漏计缺失期。
+   - 核查与修复见 `../../../kingdee-finance/references/finance/gl-balance-missing-rows-report-mismatch.md`；工具 `scripts/tools/rebuild_gl_missing_balance_rows.js`（默认只读，`--apply` 需授权）。
 
 ---
 
@@ -122,3 +130,25 @@
    - 业务账套采用 SQL Server `FULL` 恢复模式，先做一次非 `COPY_ONLY` 锚点全备建立日志链；
    - 将 `SQLSERVERAGENT` 配置为失败自动重启，新增每 30 分钟一次的事务日志压缩校验备份作业（`COMPRESSION + CHECKSUM + VERIFYONLY` + 7 天轮转）；
    - 异地 Linux 备份机采用用户级常驻定时器（如 `systemd --user` + `Linger=yes`）单向只读拉取日志备份文件并配合只读快照，实现低 RPO 且生产端对备份机零凭据。
+10. **智能会计平台凭证模板 `ntext` 丢空、多语言科目条件不同步与影响因素缺映射**：
+   - **现象链**：底层恢复后首次跑「凭证生成」常依次触发四类错误：①「匹配汇总时匹配字段不允许为空」（`T_BAS_VCHGENESCMDETAIL.FMATCHNAME/FMATCHVALUE` 离行 `ntext` 丢空）；②「模板分录条件：根级别上的数据无效」（`T_BAS_VCHTEMPLATEENTRY.FENTRYXML` 残留 `0xDFFF01B004`）；③ 全部单据 0 凭证生成且报「所有分录行取值为 0」（`T_BAS_VCHTEMPLATE`、`T_BAS_VCHTEMPLATEENTRY`、`T_BAS_VCHTEMPLATEGROUP`、`T_BAS_VCHTMPLACCTENTRY` 等 8 张表的 `ntext` 金额/摘要/凭证字/条件公式全空）；④ 特定存货类别（如自定义/新增存货类别）全部「取不到对应的科目」或报 `name 'BOS_BillType' is not defined`。
+   - **关键坑点**：回填 `T_BAS_VCHTMPLACCTENTRY` 主表规则后，**必须核查多语言表 `T_BAS_VCHTMPLACCTENTRY_L`（`FLOCALEID = 2052`）的 `FACCTFILTERKEYDESC` 是否与主表 `FACCTFILTERKEY` 一致**——因为 `_L` 表中常残留系统出厂默认过滤条件（非空，仅按空值守卫回填会跳过），而金蝶运行时优先读取 `_L` 表条件；此外，出纳模板引用含 `BOS_BillType` 的科目分类时，需核查 `T_BAS_VCHTMPLFACTOR` 是否补齐 `BOS_BillType -> FBillTypeID` 映射；对旧备份日期之后新增的模板分类行，可对照同模板历史已生成业务凭证（`T_BAS_VOUCHERENTRY`）核对金额与摘要公式后补齐。
+11. **应收/应付明细与账龄不平、发出商品不平、财务报表旧快照与业务流空白死行**：
+   - **应收/应付明细 vs 账龄不平**：按四层核对——① 已审核财务应收/应付单（`FSETACCOUNTTYPE = 3`）单头与 `T_AR_RECEIVABLEENTRY` / `T_AP_PAYABLEENTRY` 分录汇总差异（缺行或旧基准库复活重复行）；② `T_AP_PAYABLEPLAN` / `T_AR_RECEIVABLEPLAN` 复活重复行、孤儿行或缺失计划；③ 核销日志 `T_AP_PAYMATCHLOGENTRY` / `T_AR_RECMACTHLOGENTRY` 缺行；④ 往来冲抵单明细 `T_AR_MATCKENTRY` 缺行或 `FMATCHTYPE` 误置（报表逻辑过滤 `FMATCHTYPE <> '3'`）。
+   - **发出商品对账不平**：除总账业务对账方案（`GL_CHECKSCHEME`）过滤条件外，需排查暂估应收单（`FSETACCOUNTTYPE = 2`）的 `T_AR_RECEIVABLEENTRY` / `T_AR_RECEIVABLEENTRY_O` 缺行，以及部分冲销分录 `FSRCROWID` 指向失效分录 ID。
+   - **财务报表模板回填后「上期金额」滞后与现金流量表空白**：回填 `T_KDS_RPT.FRPTSTYLE` / `T_KDS_SHEET.FRPTCONTENT` 后，若当期报表「上期金额」与上期总账不符，优先核查上期报表的 `FRECALTIME` 与 `T_KDS_RPTITEMDATA.FMODIFYDATE`（上期仅保存未重算会保留旧快照；先对上期执行「全部重算→保存」，再重算本期即可）；现金流量表为空时核查 `T_GL_CASHFLOWBAL` 截止期间，前端通过「T型账」批量自动指定补齐，无需反结账。
+   - **单据变更保存报 `Cannot insert the value NULL into column 'FTTABLENAME'`**：核查 `t_BF_InstanceEntryHis` 与 `T_BF_INSTANCEENTRY` 是否残留全空白死行（`FSTABLEID = 0` 且 `FTTABLEID = 0`），导致历史实例迁移回当前表时左联 `t_BF_TableDefine` 返回 `NULL` 撞非空约束；备份后清理该类全空白死行即可恢复。
+12. **生产/工序表 `char(1)` 默认标记列残留 `NULL` 导致下推被转换规则误拦截**：
+   - **典型现象**：工序计划列表勾选正常开工、转入数 `> 0` 的工序点「下推 → 工序汇报」却报「所有数据不满足下推数据筛选条件：1、工序计划分录启用“启用派工明细”参数时，仅能由智能终端生成工序汇报…」。
+   - **根因**：底层恢复重建的部分子表行未写入 `char(1)` 默认标记（如 `T_SFC_OPERPLANNINGDETAIL_D.FISDISCRETEOPERDISPDETAIL`、`T_SFC_OPERPLANNINGDETAIL_A.FISITERATION/FISSAMETIME/FISSPLITSCHEDULE/FCONVERTTYPE`、`T_PRD_MO.FISQCMO`、`T_PRD_MOENTRY_Q.FMOCHANGEFLAG`、`T_PRD_PPBOMENTRY_C.FREPLACEPOLICY/FREPLACETYPE`），在 SQL 侧落成 `NULL`，导致转换规则的 `= '0'` 或 `<> '1'` 筛选条件因三值逻辑失败。
+   - **排查与修复**：对核心业务表族中可空 `char(1)/varchar(1)` 列按 `NULL 占比 < 20%` 做元数据驱动只读巡检，先实查非空值分布确认唯一/主流默认值，经明确授权后建备份表并在单事务内按 `IS NULL` 守卫与精确 `@@ROWCOUNT` 补回默认值，最后通过数据库与 WebAPI 双重回查。
+13. **8KB 物理丢页（`REPAIR_ALLOW_DATA_LOSS`）快速识别与核心子表/主明细无损重建**：
+   - **快速识别特征**：若即时库存准确，但《物料收发明细表》结存虚增/漏单，且缺失子表（如 `T_SAL_OUTSTOCKENTRY_F`）的 `FENTRYID` 呈**等长连续块消失**（单行约 600B 时每 8KB 数据页恰好 13 行，表现为多段精准 13 行或 39 行连续断层），同时单据 `FMODIFYDATE` 停留在历史月份、主表与上下游完好，即可判定为物理丢页而非业务改单。
+   - **重建口径防踩坑（需授权 + 默认 dry-run + 事务行数守卫）**：
+     - **销售出库 `_F` 财务子表**：原币价税合计以已审核下游 `T_AR_RECEIVABLEENTRY` 为主数据源并与 `T_SAL_OUTSTOCKFIN` 交叉校验；**外币单关键口径**——`FCOSTPRICE` 与 `FCOSTAMOUNT_LC` 存**本位币**，而 `FCOSTAMOUNT` 与 `FSALCOSTPRICE` 必须存**原币**（`ROUND(seqh.FAMOUNT / fin.FEXCHANGERATE, 2)` 及原币单价），切勿将本位币误填入原币成本列。
+     - **直接调拨主明细 `T_STK_STKTRANSFERINENTRY` 丢行**：在确认目标表 0 触发器、**严禁修改 `T_STK_INVENTORY`** 且恢复前**禁止执行即时库存重算**的前提下，可通过 `T_STK_INVENTORYLOG` 成对调出/调入日志关联 `T_STK_INVENTORY` 与残余子表 `_R/_E/_T/_C/_LK` 精准重建，补齐后《物料收发明细表》与单据 `View` 同步恢复。
+     - **不可猜测红线**：若主表/主明细同时缺失导致无汇总源（如同时缺主明细的 `T_AP_PAYABLEFIN`），必须跳过，严禁填 `0` 或伪造业务单据。
+14. **`.NET` 安全补丁冷启动卡顿、BOSIDE 枚举缓存与 SQL/IIS 零停机调优基线**：
+   - **`.NET` 补丁重启后 K3Cloud 冷启动极慢**：若 IIS 已启动但首访长期卡住且任务管理器中 `MsMpEng.exe`（Windows Defender）持续高 CPU，多为实时扫描 `WebSite\bin` 下 2,000+ DLL 所致；将 `WebSite\bin` 与 `SQLData` 目录加入安全中心排除项即可立即恢复。
+   - **BOSIDE 枚举新增项在扩展弹窗不显示**：即使扩展弹窗（如 `PRD_MO_BATCHSPLIT`）字段已绑定同一枚举，新增枚举值后仍需在 BOSIDE 打开对应扩展单据点击一次「保存」以刷新元数据缓存。
+   - **SQL Server + IIS 零停机调优基线**：电源计划切「高性能」；SQL 核对 `cost threshold for parallelism`（5→50）、`MAXDOP`（按核数调优如 4）、`optimize for ad hoc workloads=1`、`max server memory` 预留 OS/IIS、`tempdb` 8 文件等大预分配；超大事务日志 VLF 膨胀时先触发既有日志备份链安全收缩，再按 4GB 分步预增控制 VLF 在百个以内；IIS 应用程序池 `idleTimeout=00:00:00`、`queueLength=5000`；用 `sys.dm_io_virtual_file_stats` 区分 `.mdf` 随机读瓶颈与 `.ldf` 写入延迟。

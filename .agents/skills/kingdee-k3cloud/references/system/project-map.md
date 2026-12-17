@@ -2,6 +2,14 @@
 
 Root: `<REPO_ROOT>`
 
+## 目录
+
+- [Layout](#layout)
+- [package.json scripts](#packagejson-scripts)
+- [专项修复脚本与 BOSIDE 插件](#专项修复脚本与-boside-插件)
+- [Client API surface](#client-api-surface-libk3indexjs--k3cloudjs)
+- [参考与辅助工具治理](#参考与辅助工具治理2026-11-08-更新)
+
 ## Layout
 
 ```text
@@ -47,6 +55,21 @@ kingdee/
 | `bun run backup-foshan` | 查看/创建分厂账套每日完整备份作业（默认 dry-run） |
 | `bun run optimize-backup` | 查看/执行备份体系优化作业（默认 dry-run） |
 | `bun run test:safety` | `AP_PAYABLE` 客户端安全拦截与发送路径单测 |
+
+## 专项修复脚本与 BOSIDE 插件
+
+除 `package.json` 稳定入口外，`scripts/tools/` 还维护以下专项运维脚本与 BOSIDE IronPython 插件（写入类脚本均默认只读 / dry-run，显式 `--apply` 需先核对预案并取得明确授权）：
+
+| 文件 | 类型 | 说明 |
+|------|------|------|
+| `scripts/tools/rebuild_gl_missing_balance_rows.js` | Bun 运维脚本 | 总账余额表（`T_GL_BALANCE`）缺失余额行补算与前后期衔接校验（默认只读，`--apply` 写入） |
+| `scripts/tools/repair_outstock_missing_entries.js` | Bun 运维脚本 | 销售出库单主表分录缺失按库存流水与 `_F` 财务行重建修复（默认 dry-run，`--apply` 写入） |
+| `scripts/tools/sal_order_delivery_sim.py` | BOSIDE 表单插件 | 销售订单「交期试算」一键正排 v2（纯只读，支持多 BOM 逐版并行正排对比） |
+| `scripts/tools/sal_order_spot_ship_guard.py` | BOSIDE 服务插件 | 销售订单「是否现货直发」提交防呆校验 v2（扣减近 14 天发货通知单及未下推现货直发订单占用） |
+| `scripts/tools/prd_mo_block_spot_ship_so.py` | BOSIDE 服务插件 | 生产订单保存防呆：拦截关联「是否现货直发=是」销售订单生成生产订单 |
+| `scripts/tools/sal_order_default_packtype.py` | BOSIDE 表单插件 | 销售订单默认包装方式自动带出插件 |
+| `scripts/tools/sync_so_note_to_mo_sfc.py` | BOSIDE 服务插件 | 销售订单明细备注跨单同步至关联生产订单与工序计划 |
+| `scripts/tools/operation_pick_page_guard.py` | BOSIDE 列表插件 | 工序领料平台整页误全选防呆保护 |
 
 ## Client API surface (`lib/k3/index.js` / `k3cloud.js`)
 

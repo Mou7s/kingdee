@@ -146,9 +146,9 @@ bun run search-bill -- MO260428041   # 3. 跨表单只读查单示例
 | **[kingdee-materials-bom](.agents/skills/kingdee-materials-bom/SKILL.md)** | 建料、改料、晶圆蓝膜配对与 BOM 完整性核对 | [BOM 用量修改与批量更新](.agents/skills/kingdee-materials-bom/references/materials/bom-usage-and-batch-update.md) · [BOM 反审核与删除](.agents/skills/kingdee-materials-bom/references/materials/bom-unaudit-and-delete.md) |
 | **[kingdee-production](.agents/skills/kingdee-production/SKILL.md)** | 生产订单、工序计划、工序汇报及转移全链路排查 | [删除工序计划](.agents/skills/kingdee-production/references/production/delete-sfc-plan.md) · [生产订单状态机与反审核](.agents/skills/kingdee-production/references/production/mo-status-machine-and-reverse-audit.md) · [工序超报控制规格](.agents/skills/kingdee-production/references/production/operation-report-over-rate-control.md) |
 | **[kingdee-procurement](.agents/skills/kingdee-procurement/SKILL.md)** | 采购、委外、受托加工业务辨别与收退料处理 | 见技能内 `references/` |
-| **[kingdee-sales-inventory](.agents/skills/kingdee-sales-inventory/SKILL.md)** | 销售链、锁库、库存维度、调拨、客户迁移与解冻 | [客户解冻](.agents/skills/kingdee-sales-inventory/references/customers/customer-unfreeze-by-name.md) · [负库存处理 SOP](.agents/skills/kingdee-sales-inventory/references/inventory-sales/negative-stock-sop.md) |
-| **[kingdee-finance](.agents/skills/kingdee-finance/SKILL.md)** | 应收应付、外发对账、跨月调价、核销与期间成本 | 见技能内 `references/` |
-| **[kingdee-system-admin](.agents/skills/kingdee-system-admin/SKILL.md)** | 用户权限、数据范围、补丁升级、SQL 备份与二开 | [预置基础资料 1 修改](.agents/skills/kingdee-system-admin/references/system/prebase-data-one-query-update.md) · [企业版 V9.0 补丁升级清单](.agents/skills/kingdee-system-admin/references/system/k3cloud-patch-v9-upgrade.md) |
+| **[kingdee-sales-inventory](.agents/skills/kingdee-sales-inventory/SKILL.md)** | 销售链、锁库、库存维度、调拨、客户迁移与解冻 | [客户解冻](.agents/skills/kingdee-sales-inventory/references/customers/customer-unfreeze-by-name.md) · [负库存处理 SOP](.agents/skills/kingdee-sales-inventory/references/inventory-sales/negative-stock-sop.md) · [销售出库与应收一致性](.agents/skills/kingdee-sales-inventory/references/inventory-sales/sales-order-outstock-ar-consistency.md) · [销售订单变更调价同步应收阻塞](.agents/skills/kingdee-sales-inventory/references/inventory-sales/sales-order-change-price-ar-sync-block.md) |
+| **[kingdee-finance](.agents/skills/kingdee-finance/SKILL.md)** | 应收应付、外发对账、跨月调价、核销与期间成本 | [总账余额表缺失行与报表差异排查](.agents/skills/kingdee-finance/references/finance/gl-balance-missing-rows-report-mismatch.md) · 其余见技能内 `references/` |
+| **[kingdee-system-admin](.agents/skills/kingdee-system-admin/SKILL.md)** | 用户权限、数据范围、补丁升级、SQL 备份与二开 | [预置基础资料 1 修改](.agents/skills/kingdee-system-admin/references/system/prebase-data-one-query-update.md) · [企业版 V9.0 补丁升级清单](.agents/skills/kingdee-system-admin/references/system/k3cloud-patch-v9-upgrade.md) · [灾备恢复后排障核查清单](.agents/skills/kingdee-system-admin/references/system/disaster-recovery-post-restore-checklist.md) |
 | **[kingdee-skill-maintenance](.agents/skills/kingdee-skill-maintenance/SKILL.md)** | 技能职责整理、参考归属、跨技能引用与选路审计 | 见技能内 `references/` |
 
 ---
@@ -197,7 +197,7 @@ console.log(rows.map((r) => ({ ...r, statusLabel: DOC_STATUS_SHORT[r.FDocumentSt
 
 ## 本地检查与技能审计
 
-提交代码或更新技能文档前，建议运行以下本地检查（均不连接真实账套）：
+每次向远程仓库 `git push` 之前，请先同步更新相关文档（`README.md`、`project-map.md` 与 `.agents/skills/` 对应参考文档），并运行以下本地检查（均不连接真实账套）：
 
 ```bash
 bun run test:safety                         # 客户端 AP_PAYABLE 安全拦截测试

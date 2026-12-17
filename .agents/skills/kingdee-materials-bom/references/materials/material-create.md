@@ -103,6 +103,12 @@ bun scripts/tools/create_material.js -- ... --apply
 
 **主档 ID 与页签分录 ID 不能混用（2026-09-29 N406000403 实证）：** `View` 顶层 `d.Id` 是物料主档 ID，保存页签时 `Model.FMATERIALID` 必须传它；`MaterialBase[0].Id`、`MaterialStock[0].Id` 等是各页签的分录 ID，分别传给对应 `SubHeadEntity*.FEntryId`。本次将分录 ID `134093` 误传为 `FMATERIALID`，接口报物料主档不存在；改用顶层主档 ID `907692` 后页签保存及后续审核通过。
 
+**局部 `Save` 改子实体与库存属性坑（2026-12-12~14 实证）：**
+- 局部更新销售/生产等页签字段（如 `SubHeadEntity2.FIsReturn`、`SubHeadEntity5.FPickBinId`）时，`NeedUpDateFields` **必须同时包含子实体键名**（如 `["SubHeadEntity2","FIsReturn","SubHeadEntity5","FPickStockId","FPickBinId"]`），仅列叶子字段会返回成功但静默不生效；且 `FStockPlaceId` / `FPickBinId` 须传整数仓位内码。
+- 修改库存属性 `FEntityInvPty`（如将批号 `04` 的 `FIsAffectCost` 改为 `true`）时，须传 `IsDeleteEntry: "false"`、在 `NeedUpDateFields` 中包含 `"FEntityInvPty"` 并传入完整 5 行库存属性集合，否则可能报 `序列不包含任何元素`。
+- **`B` 系 OEM 成品用 `create_material_idm.js` 防偏离**：该脚本默认 `CTK10 / 100034 / short=5`（面向 `A` 系自制）；建 `B` 系（如 `BM013`）须显式对齐 `CTK11 / 100051 / --short 10`，建后必跑 `material_template_diff.js` 校验 0 差异。
+- **`11101` 吸嘴/瓷嘴（GR 系列）模板口径**：`FErpClsID=1`（外购）、`FCategoryID=CHLB02_SYS`、`Pcs`、`SL02_SYS`、`CTK01` + 默认仓位/领料仓位 `100006`、启用批号 `PHBM004` 且批号影响成本 `true`、`FIsSale=false`、`FIsReturn=true`、`FPlanningStrategy=2`（复用前仍以同组最新物料实时 `View` 核对为准）。
+
 **单位注意：** 账套中的 `ge（个）` 可能是辅助单位，不能同时作为基本、库存、采购和销售单位；零星件通常使用现有同类的 `Pcs` 作为系统基本单位，并在业务说明中标注按“个”计量。不要把用户口语单位直接当作内部编码，先用 View 对照同类物料。
 
 
@@ -142,7 +148,7 @@ bun scripts/tools/create_material.js -- ... --apply
 | `SubHeadEntity1.FIsBatchManage` | 批号管理 | `N101/N102` 与外购 N 前缀（NDM/NDA/NDS/NDZ/NDE…）一律 `true`，漏传会建出 `false` |
 | `SubHeadEntity1.FStockId` + `.FStockPlaceId` | 默认仓库/仓位 | 仓位传**数值 ID**（如 CTK13→100042）；启用仓位仓只传仓库会静默留空默认仓位 |
 | `SubHeadEntity3.*` | 采购单位/价格单位 | 同基本单位 |
-| `SubHeadEntity5.*` | 生产/BOM 单位、默认生产车间、领料仓 | `FBOMUnitId` 同基本单位；成品 `FWorkShopId:{FNumber: spec.includes("LL-") ? "BM000015" : "BM000005"}`（玻封部/塑封部）；`FPickStockId:{FNumber:...}` + `FPickBinId:<数值ID>` |
+| `SubHeadEntity5.*` | 生产/BOM 单位、默认生产车间、领料仓 | `FBOMUnitId` 同基本单位；成品 `FWorkShopId:{FNumber: /\bLL-/i.test(spec) ? "BM000015" : "BM000005"}`（玻封部/塑封部；按词边界/前缀匹配 `LL-`，严禁用 `includes("LL-")` 以防误伤 `TOLL-8L` 等塑封规格）；`FPickStockId:{FNumber:...}` + `FPickBinId:<数值ID>` |
 
 ### 新建带仓位仓库的专用报文（已验证，无需 FEntryId）
 
@@ -358,6 +364,8 @@ bun scripts/tools/create_material_idm.js --number NAS0050041 --name "TK1SS388" \
 **2026-09-18 三条外购建料实证（DT023 / DZ004 / DM013 与 D 段其它组同构）**：`create_external_material.js` 直接可用（`--number --name --spec --group --stock CTK13 --bin 100042`，其余默认即模板）：`CHLB09_SYS 库存商品 / ERP1 外购 / K / 购是·存是·销是·产否 / 批号是 + PHBM004 / 默认仓 CTK13 + 仓位 100042 / 领料仓同 / 计划策略 1 + EOQ 1 / SL02_SYS`，超短收 `0/0`。三组建档并逐字段 diff 同组样板（只差编码/名称/规格）：`NDT0230031 CXT5551 SOT-89`（DT023 三极管）、`NDZ0040062 TKBZT52B75S SOD-323`（DZ004 稳压）、`NDM0130025 CTKD10N10 TO-252`（DM013 MOSFET；组内另有 `CTKD100N10`，两者不同料）。**同名/近名并存是常态，不要用「已有近似料」拦新建**：`TKCXT5551`（NDT0230006，采购 20 行、销售订单 18 行在用）与裸名 `CXT5551` 按用户明确选择并存；`TKBZT52B75S` 全库旧料只有 `AZ0040077`（自制组 AZ004、无 `N` 前缀=旧料、`B` 禁用、零引用），不能当“已有可复用”；DZ004 现役 N 料是裸名 `BZT52BxxS`，带 `TKBZT52BxxS` 的属自制 AZ004（`CHLB05_SYS/ERP2/CTK10+100034/产是`），查重时两段都要查。
 
 **D 段贴片二极管组号按封装递进（2026-09-19 SS515 SMA 实证）**：`DS026 SMA / DS027 SMAF / DS028 SMB / DS029 SMBF / DS030 SMC`（稳压侧同序，如 `DZ004 SOD-323`）。同型号跨封装是不同料号：`SS515` 建 SMA 走 `DS026`（`NDS0260045`），而 `SS515B`(SMB)、`SS5150B`(SMB)、`SS5150C`(SMC) 早已存在——**先把封装定组再查重**，`B/C/F/BF/L/DL` 后缀不是同一颗，不能拿 SMB/SMC 那条当“已有料”。DS026 规格栏主流只写 `SMA`，带盘装/厚度的（`SMA  2K盘`、`SMA  40MIL`、`SMA  C-5K`）算另一条；用户只说“SS515 SMA”时写 `SMA`。编号 `NDS026xxxx` 顺延（本次 044→045），模板同 D 段统一口径。
+
+**`L` 后缀是同族变体、不是已有料；近似名要先报可疑再取号（2026-12-09 SS54L SMA 实证）**：`SS54L` 只存在于 `DS028 SMB`（`NDS0280031`，采购/销售各 20+ 行在用），SMA 段实际只有 `SS54`（`NDS0260014/0015`，50MIL/60MIL）与 `SS54-DL`（`NDS0260042`，60MIL）——**同型号在别的封装组有料不等于当前封装已建**，仍按目标封装查重。同组曾有一条 `NDS0260046 SS545L`（2026-11-27 建，无库存、仅销售订单 `XSDD038276` 用 2K），全库无任何 `SS545` 型号、疑为 `SS54L` 笔误，但**不解码他人数据**：按用户确认另建 `NDS0260047 SS54L / SMA`（内码 `954126`，与组内样板逐字段一致），不擅自改名 `NDS0260046`。**库存属性批号项 `IsAffectCost` 不能只看单条样板**——DS026 全组 47 条有效料 46 条为 `true`（含本次与 `NDS0260014/0015/0042`），唯一 `false` 的是若拿来当样板的 `NDS0260045`；取模板前按组内分布确认主流值，别照抄唯一的例外。证据：本次实时 WebAPI 查重/分布统计与 `output/`（新建后 View 与 `material_template_diff.js` 比对，仅批号影响成本一处差异且符合主流）。
 
 **定组铁律（外购 SOT-23-5L 归 DI025、自产 IC SOT23-5L 归 BI008 实证）**：
 

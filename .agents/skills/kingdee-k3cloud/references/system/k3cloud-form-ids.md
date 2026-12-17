@@ -137,6 +137,7 @@
 | `ENG_Equipment` | 设备 | 2026-11-23 标准对象扩展与 `Save/Submit/Audit`/`View` 实测：主表 `T_ENG_EQUIPMENT`（必填 `FName,FCreateOrgId,FUseOrgId,FEffectDate,FExpireDate,FCurrentStatus`，状态枚举 `A=空闲,B=占用,C=加工,D=关机,E=异常停机`）；已扩展 8 个表头字段（`F_ADKB_Model/Brand/Location/AssetNo/Engineer/EnableDate/LastMaintDate/NextMaintDate`）与 2 个子单据体页签（`F_ADKB_RepairEntity`→`T_ADKB_ENG_REPAIR`、`F_ADKB_MaintEntity`→`T_ADKB_ENG_MAINT`），走标准 `SFC` 许可无需融合开发许可 |
 | `BAS_WARNSOLUTION` | 预警方案/监控方案 | 2026-10 实测：主表 `T_BAS_WARNSOLUTION`，操作启用 `Enable`、停用 `Disable`，受控字段 `FRun`（1=运行，0=停用） |
 | `SEC_SimplePassport` | 第三方系统登录授权（WebAPI AppId/密钥配置） | 2026-11-09 `QueryBusinessInfo`、`ExecuteBillQuery`、`Disable` 及数据库实测：主表 `T_SEC_SIMPLEPASSPORT`（`FID,FAppId,FAppName,FAppSecret,FForbidStatus,FRequireWhiteList,FWhiteList,FEnableAllUser`），用户子表 `T_SEC_SIMPLEPASSPORTUSER`（`FEntity`：`FUserId`）；不支持 `View` 接口；`Disable`/`Enable`/`Save`/`Delete` 写操作受服务端硬性守卫限制，非 `Administrator`（`FUSERID=16394`）调用直接报「只有系统管理员（Administrator）才能使用该功能」 |
+| `BOS_PreventDuplicateSubmit` | 新增单据防重复配置 | 2026-12-12 金蝶官方知识库（740271001971014400）与 V9.0 企业版元数据/只读 SQL 核验：主表 `T_BOS_PREVENTDPSUBMIT`（及 `_L`），预置 36 种支付/应收应付/费用/采购链单据防重规则（默认校验字段 `FBillNo`），到期自动开启 `WebAPI必录` 配置见 `T_BAS_MODELEXTSETTINGENTRY`（`FID='687dded33750c8'`）；详见 `bill-operations-and-metadata.md` 第 8 节 |
 
 
 ### 2026-10-30 生产下游查证补充

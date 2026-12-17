@@ -15,7 +15,7 @@ description: >-
 
 ## 本领域关键判断
 
-登录后执行一条真实只读查询；按真实 FID/FEntryID 去重。字段未知先查元数据，区分查询失败与没有数据。
+登录后执行一条真实只读查询；按真实 FID/FEntryID 去重。字段未知先查元数据，区分查询失败与没有数据。通过 WebAPI 新增 36 种支付防重受控单据（资金/出纳 24、应收应付 4、费用报销 4、采购链 4）时，须传第三方唯一号至 `FBillNo` 或在 `BOS_PreventDuplicateSubmit` 配置单据头唯一号字段，且禁设 `IsAutoSubmitAndAudit: true`（同时注意 10 分钟重复报文拦截）；细则见 `references/system/bill-operations-and-metadata.md`。
 
 ## 优先阅读
 

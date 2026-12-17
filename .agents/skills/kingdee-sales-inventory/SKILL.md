@@ -60,8 +60,10 @@ description: >-
 - `references/inventory-sales/sales-delivery-notice-auto-lock.md` — 发货通知单自动锁库
 - `references/inventory-sales/sales-delivery-notice-lock-pitfalls.md` — 发货通知单锁坑位
 - `references/inventory-sales/sales-order-change-payment.md` — 销售订单收款条件变更边界
+- `references/inventory-sales/sales-order-change-price-ar-sync-block.md` — 订单变更改单价被下游应收联动条件拦截
 - `references/inventory-sales/sales-order-lock.md` — 销售订单锁库
 - `references/inventory-sales/sales-order-note-length-fix.md` — 销售订单备注超长导致生产/工序计划保存失败
+- `references/inventory-sales/sales-order-outstock-ar-consistency.md` — 订单/出库/应收金额-数量一致性核对
 - `references/inventory-sales/sales-order-status-investigation.md` — 销售订单状况排查
 - `references/inventory-sales/sales-outstock-ar-link.md` — 销售出库 SAL_OUTSTOCK 下游应收 AR_Receivable 关联排查
 - `references/inventory-sales/sales-outstock-view.md` — 销售出库单 SAL_OUTSTOCK 明细查看与状态追溯

@@ -15,6 +15,7 @@
 |------|------|
 | **凭据走本地未跟踪配置** | 真实连接凭据与内网/外网地址统一放在 gitignore 的 `k3cloud.local.json`（参考 `k3cloud.local.example.json`）或环境变量中，严禁硬编码进 `k3cloud.js`、`scripts/tools/` 或文档。 |
 | **方法公开、特定业务数据本地化** | 通用排障方法、表单字段、元数据探针保留在 `.agents/skills/`；特定客户/供应商配对模式、公司经营画像与个案脚本放在 `.agents/private/` 与 `scripts/cases/`，本地 Agent 可直接读取，但不进入公开 Git。 |
+| **`git push` 前必须先更新文档** | 每次推送到远程仓库前，必须核对本次新增/改动的工具、BOSIDE 插件、表单字段与业务流程，先同步更新 `README.md`、`project-map.md` 及 `.agents/skills/` 对应文档，并通过本地测试与技能审计后再推送。 |
 
 ---
 

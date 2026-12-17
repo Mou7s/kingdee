@@ -1,0 +1,3 @@
+- Prefers the assistant to actually execute work with tool calls rather than only narrating or announcing intentions. Confidence: 0.8
+- Relays end-user feedback that the answer was unintelligible ("反正我没听懂") — so explanations aimed at business users must be phrased in shop-floor terms (which menu, which bill number, which button to click), not in table/field/permission-code jargon. Confidence: 0.55
+- Objects to summary reports that mix scopes: when stating results and leftover work, explicitly say which account/period each number covers (e.g. it was confusing to report one account "已归零" alongside an unlabeled "还有 258 行"). Keep fixed vs remaining scopes clearly separated. Confidence: 0.6

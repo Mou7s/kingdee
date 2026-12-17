@@ -40,6 +40,7 @@ AP_PAYABLE 实时区分 FSETACCOUNTTYPE：2 暂估按明确授权处理；3 财�
 - `references/finance/cost-allocation-equival-coefficient.md` — UPH费用权重与在产约当系数的区别、20172公式实证、固晶四层BOM自动判定规则及自定义费用分配标准流程
 - `references/finance/department-retirement-cost-references.md` — 部门停用/删除前的工序在产、费用、总账维度和成本中心引用检查
 - `references/finance/external-reconciliation-spreadsheets.md` — 外部对账表处理参考
+- `references/finance/gl-balance-missing-rows-report-mismatch.md` — 科目余额表有余额但明细账已平：T_GL_BALANCE 缺行定位、币别行口径与补行修复
 - `references/finance/purchase-pricelist-lookup.md` — 采购价目表与委外目标价查询；禁用/合并、单位统一、封装覆盖统计与分批补录、物料编码必录失败回查；采购单价上限/下限
 - `references/finance/receipt-deletion-trace.md` — 收款单缺失与删除追踪
 - `references/finance/reconciliation-and-unfamiliar-forms.md` — 对账三量比对

@@ -14,6 +14,7 @@
 - 财务应收保存超额：当前草稿与失败页面分开核对（2026-10-26）
 - 跨期误推暂估应收的核查与对冲销账路径（2026-11-10）
 - 款到发货客户未结算应收的放货追责与预收挪用溯源（2026-11-11）
+- 已核销但手工核销仍显示未核销：收款计划残留行（2026-12-09）
 
 ## 草稿应收按 Excel 改价（2026-10-26 验证）
 
@@ -144,3 +145,16 @@
      - 若表层订单在发货前已收齐预收款，继续查该 `SKD` 收款单在 `T_AR_RECMACTHLOG` / `T_AR_RECMACTHLOGENTRY` 的全部核销去向（注意 join 条件 `h.FID = e.FID`；核销目标 `AR` 单上的 `FSRCSEQ` 对应收款计划表 `T_AR_RECEIVABLEPLAN.FSEQ`，可由 `T_AR_RECEIVABLEPLAN.FORDERBILLNO` 直接读出被填补的旧销售订单号），逐跳向前追溯多米诺骨牌链，直到找到最早一张没有对应收款支撑的订单/出库单；
      - **全客户总账交叉闭合校验**：汇总该客户全历史已审核出库净额（`T_SAL_OUTSTOCKENTRY_F.FALLAMOUNT` 减 `T_SAL_RETURNSTOCKENTRY_F.FALLAMOUNT`）、未转财务应收的开放暂估额、期初特殊核销额（`FMATCHMETHODID=30`）与全部已审核 `T_AR_RECEIVEBILL` 实收总额，并按销售订单逐单比对 `净出库额 - 绑定收款额`（同时把 `FSALEORDERNO` 为空的收款单按核销日志或金额日期还原配对），确保全账套总差额与当前列表未结算总额分毫不差，锁定真正无款/少款放货的历史源头单据与经手人。
 - **输出规范**：汇报时分清两层事实——① 截图所示两笔单据本身的发货经手链及「发货前其实已全额预收款」的证据；② 预收款被哪笔手工核销挪补了哪张旧单，以及真正造成资金缺口的历史无款/少款放货源头单号、时间与经手人。
+
+## 已核销但手工核销仍显示未核销：收款计划残留行（2026-12-09）
+
+- **症状**：应收单列表表头核销状态已「完全」、分录已收款=金额，但「应收收款手工核销」仍列出该单，显示金额 920、已核销 0；用户判断「前期已核销过」。
+- **先确认是真的已核销**：查 `T_AR_RECMACTHLOG`/`ENTRY`（源/目标单号两侧都要查），确认核销日期、方式（60 手工核销）、操作人、`FCURWRITTENOFFAMOUNTFOR` 与 `FNOTWRITTENOFFAMOUNTFOR=0`；再看预收链路（`SKD…` 收款单 → `YSHXD…` 预收核销单 → `AR…`）。
+- **关键口径（实测）**：
+  - 收款核销在星空按**收款计划行**核销：核销记录 `FTARGETENTRYID` 是 `T_AR_RECEIVABLEPLAN.FENTRYID`，不是应收分录主键，所以**残留的收款计划行会让单据继续出现在手工核销取数里**；
+  - 本账套 `T_AR_RECEIVABLEENTRY.FWRITTENOFFAMOUNTFOR` 全表恒为 0（375,002 条均为 0），收款核销不写分录级该字段，界面「已核销金额」显示 0 不代表未核销，别拿它当判断依据；
+  - 同一 `FSEQ`（收款计划序号）出现两行 = 一个旧版本计划行残留：旧行常为 `FWRITTENOFFSTATUS='A'`、已核销 0、到期日为改期前的日期；新行 `'C'`、已核销=金额、到期日与表头一致。
+- **排查 SQL（只读）**：核销记录两侧 + `T_AR_RECEIVABLEPLAN`（`FENTRYID,FSEQ,FRECEIVABLEENTRYID,FPAYAMOUNTFOR,FWRITTENOFFAMOUNTFOR,FWRITTENOFFSTATUS,FENDDATE`）+ `fd` 前后 `ModifyDate`；确认旧计划行在 `T_AR_RECMACTHLOGENTRY`（`FSRCROWID`/`FTARGETENTRYID`）、`T_AR_RECEIVEBILLSRCENTRY`、`T_AR_BILLINGMATCHLOGENTRY` 均 0 引用。
+- **范围统计**：`GROUP BY FID,FSEQ HAVING COUNT(*)>1` 查重复计划行；「表头 C + 分录 FNORECEIVEAMOUNT 合计 0 + 仍有 A 计划行」= 会误显示且可能被重复核销的单据集合（本次 57 张重复、40 张该组合）。
+- **处置边界**：不要在前端再核销一次；残留计划行属业务数据，删除须单独授权（默认 dry-run、事务、前值、影响行数、WebAPI+DB 双复查），不按单号规律批量套用。证据：`output/ar22067-manual-match-20261209.md`。
+- **恢复合并后遗症（2026-12-09 实测）**：若账套近期做过灾备恢复（查 `msdb.dbo.restorehistory`：本次 2026-12-04 自 2025-10-15 全备恢复），残留计划行多为「旧基准库已删行被合并复活」，不是单据保存没删。特征：残留行 FENTRYID 集中在同一连续 ID 段（本次 144400–144500，90 张单），且同期应收分录也可能新旧两版并存（同一 FID 内 FSEQ 重复、分录合计≠表头金额）。判定与清理前应先用旧 `.bak` 还原临时库逐行比对，并做分录级双向核对，不能只删计划行。
