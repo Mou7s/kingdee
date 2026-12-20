@@ -52,6 +52,8 @@
 | `FDate` | 下单日期 | |
 | `FCreatorId.FName` | 创建人 | |
 | `FNote` | 备注 | |
+| `F_UNW_ISSPOTSHIP` | 是否现货直发 | 表头复选；提交时由 `scripts/tools/sal_order_spot_ship_guard.py` 校验直发库存 |
+| `F_UNW_ISDATECHANGED` | 是否已改期（隐藏标记） | 由 `scripts/tools/sal_order_date_change_tracker.py` 在 Save 时按审核中状态自动置位/清零，供审批流分流 |
 
 * **明细行分录（`SaleOrderEntry`）** (通常在 `viewBill` 详情中获取)：
 
@@ -61,7 +63,8 @@
 | `MaterialId.Number` | 物料编码 | |
 | `Qty` | 订购数量 | |
 | `TaxPrice` | 含税单价 | |
-| `DeliveryDate` | 要货/交货日期 | |
+| `DeliveryDate` | 要货/交货日期 | 正式要货日期；PMC 改期时不直接改它，审核通过时由 `sal_order_pmc_date_apply.py` 原子回写 |
+| `F_UNW_Date_re5` | PMC建议交期 | 分录空闲列改名；PMC 在交期评审节点填写，与要货日期不同视为改期（物理列 `T_SAL_ORDERENTRY.F_UNW_DATE_RE5`） |
 | `FEntryNote` | 备注 | View 键 `Note`，物理列 `T_SAL_ORDERENTRY.FNOTE`（`nvarchar(255)`）；标准元数据在已审核状态下 `IsControl=False` 允许直接修改保存（2026-11-16 验证） |
 
 ---

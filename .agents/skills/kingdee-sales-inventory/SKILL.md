@@ -1,7 +1,7 @@
 ---
 name: kingdee-sales-inventory
 description: >-
-  查询和维护金蝶销售链、锁库、库存、调拨及客户基础资料。用于发货异常、库存维度、客户编码迁移和客户解冻。
+  查询和维护金蝶销售链、锁库、库存、调拨及客户基础资料。用于发货异常、库存维度、客户编码迁移和客户解冻，以及销售订单交期试算、工作日历、现货直发与 PMC 改期。
 ---
 
 # 金蝶销售、库存与客户
@@ -20,6 +20,7 @@ description: >-
 ## 优先阅读
 
 - `references/inventory-sales/sales-order-status-investigation.md`
+- `references/inventory-sales/sales-delivery-date-and-spot-ship-plugins.md`
 - `references/inventory-sales/inventory-availability-check.md`
 - `references/customers/customer-unfreeze-by-name.md`
 
@@ -59,6 +60,7 @@ description: >-
 - `references/inventory-sales/sales-chain-rebuild-verification.md` — 销售链重建后的核验参考
 - `references/inventory-sales/sales-delivery-notice-auto-lock.md` — 发货通知单自动锁库
 - `references/inventory-sales/sales-delivery-notice-lock-pitfalls.md` — 发货通知单锁坑位
+- `references/inventory-sales/sales-delivery-date-and-spot-ship-plugins.md` — 交期试算工作日历、现货直发校验与 PMC 改期方案 X 四插件
 - `references/inventory-sales/sales-order-change-payment.md` — 销售订单收款条件变更边界
 - `references/inventory-sales/sales-order-change-price-ar-sync-block.md` — 订单变更改单价被下游应收联动条件拦截
 - `references/inventory-sales/sales-order-lock.md` — 销售订单锁库

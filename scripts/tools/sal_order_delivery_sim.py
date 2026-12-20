@@ -1,10 +1,16 @@
 # -*- coding: utf-8 -*-
 """
-销售订单「交期试算」一键正排表单插件 v2（支持多 BOM 逐版并行正排对比，纯只读查询）
+销售订单「交期试算」一键正排表单插件 v3（支持工作日历排除周日与节假日 + 多 BOM 逐版并行正排对比，纯只读查询）
 
 挂载位置：
   BOSIDE -> 供应链 > 销售管理 > 销售订单（扩展 ID: 69908226-8196-4f5a-b1a5-5b135f6c1172）
   -> 批量编辑字段属性 -> 表单属性 -> 表单插件 -> SaleOrderDeliverySim（覆盖粘贴后保存）
+
+v3 升级（2026-12-17）：
+  1. 接入金蝶工厂工作日历（T_ENG_WORKCAL / T_ENG_WORKCALDATA，纯 KSQL 无 WITH CTE）；
+  2. 若金蝶日历暂未维护休息日（或超出日历覆盖期末），自动启用内置兜底：跳过全部周日 + 2027 国家法定节假日；
+     一旦金蝶 WTC000001 维护好休息日，插件自动无缝以金蝶日历为准；
+  3. 成品封测提前期、委外划片 5 天、采购提前期全部按工作日顺延；在途 PO 到货日或 0 天提前期落休息日时顺延至下一工作日。
 
 v2 升级（2026-12-16）：
   1. 兼容金蝶 KSQL（全程无 WITH CTE）；
@@ -41,8 +47,29 @@ MRP_STOCKS = (
     "CK003", "CTK01", "CTK02", "CTK03", "CTK08", "CTK09",
     "CTK10", "CTK11", "CTK12", "CTK13", "CTK20",
 )
-FG_STOCKS = ("CTK10", "CTK11", "CTK12", "CTK20")
+FG_STOCKS = (
+    "CTK10", "CTK11", "CTK12", "CTK13", "CTK20",
+    "CTK09", "CTK01", "CTK02", "CTK08", "CK003",
+)
 MAX_BOMS_SHOW = 6
+
+# 2027 年中国国家法定节假日兜底清单（13天法定日，不含调休；超出金蝶工厂日历覆盖期时启用）
+BUILTIN_HOLIDAYS_2027 = set([
+    # 元旦 (1天)
+    u"2027-01-01",
+    # 春节 (除夕至初三，4天)
+    u"2027-02-05", u"2027-02-06", u"2027-02-07", u"2027-02-08",
+    # 清明 (1天)
+    u"2027-04-05",
+    # 劳动节 (2天)
+    u"2027-05-01", u"2027-05-02",
+    # 端午 (1天)
+    u"2027-06-09",
+    # 中秋 (1天)
+    u"2027-09-15",
+    # 国庆 (3天)
+    u"2027-10-01", u"2027-10-02", u"2027-10-03",
+])
 
 
 def _extract_id(val):
@@ -91,6 +118,104 @@ def _fmt_date(dt):
 
 def _query_ds(ctx, sql):
     return DBServiceHelper.ExecuteDataSet(ctx, sql)
+
+
+class WorkCalendar(object):
+    """
+    工厂工作日历计算器：
+    - 若金蝶 T_ENG_WORKCALDATA 已维护休息日(FISWORKTIME='0')，覆盖期内严格以金蝶日历为准；
+    - 若金蝶日历暂为空壳(0 天休息日)或日期超出日历最大日期，自动兜底跳过周日 + 2027 法定节假日。
+    """
+
+    def __init__(self, k3_off_days, k3_max_day):
+        self.k3_off_days = k3_off_days or set()
+        self.k3_max_day = k3_max_day
+        self.use_k3 = len(self.k3_off_days) > 0
+
+    def is_off_day(self, dt):
+        if dt is None:
+            return False
+        if self.use_k3 and self.k3_max_day is not None and dt <= self.k3_max_day:
+            return _fmt_date(dt) in self.k3_off_days
+        if dt.DayOfWeek == DayOfWeek.Sunday:
+            return True
+        return _fmt_date(dt) in BUILTIN_HOLIDAYS_2027
+
+    def next_workday(self, dt):
+        cur = dt
+        guard = 0
+        while self.is_off_day(cur) and guard < 60:
+            cur = cur.AddDays(1)
+            guard += 1
+        return cur
+
+    def add_workdays(self, start_dt, workdays):
+        cur = self.next_workday(start_dt)
+        days = int(workdays or 0)
+        if days <= 0:
+            return cur
+        added = 0
+        guard = 0
+        while added < days and guard < 800:
+            cur = cur.AddDays(1)
+            guard += 1
+            if not self.is_off_day(cur):
+                added += 1
+        return cur
+
+
+def _load_work_calendar(ctx, org_id, today):
+    """
+    从金蝶工厂日历加载非工作日与最大覆盖日期（纯 KSQL，无 WITH CTE）。
+    """
+    k3_off_days = set()
+    k3_max_day = None
+    start_str = _fmt_date(today)
+    end_str = _fmt_date(today.AddDays(400))
+    try:
+        sql_off = """
+SELECT DISTINCT d.FDAY
+FROM T_ENG_WORKCALDATA d
+WHERE d.FID = (
+    SELECT TOP 1 CASE WHEN ISNULL(c.FSTDCALID, 0) > 0 THEN c.FSTDCALID ELSE c.FID END
+    FROM T_ENG_WORKCAL c
+    WHERE c.FUSEORGID = %d
+      AND c.FDOCUMENTSTATUS = 'C'
+      AND c.FFORBIDSTATUS = 'A'
+    ORDER BY CASE WHEN c.FCALUSERTYPE = 'ORG_Organizations' AND c.FCALUSERID = %d THEN 0 ELSE 1 END,
+             c.FID ASC
+)
+  AND d.FDAY >= '%s'
+  AND d.FDAY <= '%s'
+  AND d.FISWORKTIME = '0'
+ORDER BY d.FDAY ASC
+""" % (org_id, org_id, start_str, end_str)
+        ds_off = _query_ds(ctx, sql_off)
+        if ds_off is not None and ds_off.Tables.Count > 0:
+            for dr in ds_off.Tables[0].Rows:
+                dt = _to_date(dr["FDAY"])
+                if dt is not None:
+                    k3_off_days.add(_fmt_date(dt))
+
+        sql_max = """
+SELECT MAX(d.FDAY) AS MAX_DAY
+FROM T_ENG_WORKCALDATA d
+WHERE d.FID = (
+    SELECT TOP 1 CASE WHEN ISNULL(c.FSTDCALID, 0) > 0 THEN c.FSTDCALID ELSE c.FID END
+    FROM T_ENG_WORKCAL c
+    WHERE c.FUSEORGID = %d
+      AND c.FDOCUMENTSTATUS = 'C'
+      AND c.FFORBIDSTATUS = 'A'
+    ORDER BY CASE WHEN c.FCALUSERTYPE = 'ORG_Organizations' AND c.FCALUSERID = %d THEN 0 ELSE 1 END,
+             c.FID ASC
+)
+""" % (org_id, org_id)
+        ds_max = _query_ds(ctx, sql_max)
+        if ds_max is not None and ds_max.Tables.Count > 0 and ds_max.Tables[0].Rows.Count > 0:
+            k3_max_day = _to_date(ds_max.Tables[0].Rows[0]["MAX_DAY"])
+    except:
+        pass
+    return WorkCalendar(k3_off_days, k3_max_day)
 
 
 def _load_all_valid_boms(ctx, org_id, parent_ids):
@@ -244,14 +369,15 @@ ORDER BY e.FMATERIALID, d.FDELIVERYDATE ASC
     return res
 
 
-def _calc_node_ready_date(mid, req_qty, depth, today, mat_map, all_boms_map, po_map, bottlenecks):
+def _calc_node_ready_date(mid, req_qty, depth, today, work_cal, mat_map, all_boms_map, po_map, bottlenecks):
+    base_today = work_cal.next_workday(today)
     m = mat_map.get(mid)
     if m is None:
-        return today
+        return base_today
 
     stk = m["mrp_stk"]
     if stk + 1e-6 >= req_qty:
-        return today
+        return base_today
 
     shortage = req_qty - stk
     grp = m["grp"]
@@ -264,38 +390,38 @@ def _calc_node_ready_date(mid, req_qty, depth, today, mat_map, all_boms_map, po_
             u"    - %s %s【客供晶圆】：需 %.3g，现存 %.3g（请确认客户晶圆到厂日）"
             % (m["number"], m["name"], req_qty, stk)
         )
-        return today
+        return base_today
 
-    # 自制/委外半成品或委外划片蓝膜片(含 10201 客供蓝膜)：若有下级 BOM 则先递归检查子料，再加本层加工/划片提前期
+    # 自制/委外半成品或委外划片蓝膜片(含 10201 客供蓝膜)：若有下级 BOM 则先递归检查子料，再按工作日加本层加工/划片提前期
     if erpcls in (u"2", u"3") and depth < 3:
-        sub_latest = today
+        sub_latest = base_today
         has_sub_bom = (mid in all_boms_map and len(all_boms_map[mid]) > 0)
         if has_sub_bom:
             sub_bom = all_boms_map[mid][0]
             for cid, ratio in sub_bom["children"]:
                 cd = _calc_node_ready_date(
-                    cid, shortage * ratio, depth + 1, today, mat_map, all_boms_map, po_map, bottlenecks
+                    cid, shortage * ratio, depth + 1, today, work_cal, mat_map, all_boms_map, po_map, bottlenecks
                 )
                 if cd > sub_latest:
                     sub_latest = cd
-        ready = sub_latest.AddDays(lead)
+        ready = work_cal.add_workdays(sub_latest, lead)
         if lead > 0 or not has_sub_bom:
             label = u"委外划片" if erpcls == u"3" else u"半成品"
             if grp.startswith(u"102") and not has_sub_bom:
                 bottlenecks.append(
-                    u"    - %s %s【客供%s，缺 %.3g】：现存 %.3g，划片 %d 天 → 最早 %s（请同步确认晶圆到厂日）"
+                    u"    - %s %s【客供%s，缺 %.3g】：现存 %.3g，划片 %d 工作日 → 最早 %s（请同步确认晶圆到厂日）"
                     % (m["number"], m["name"], label, shortage, stk, lead, _fmt_date(ready))
                 )
             else:
                 bottlenecks.append(
-                    u"    - %s %s（%s，缺 %.3g）：子料 %s 齐 + %s %d 天 → %s"
+                    u"    - %s %s（%s，缺 %.3g）：子料 %s 齐 + %s %d 工作日 → %s"
                     % (m["number"], m["name"], label, shortage, _fmt_date(sub_latest), label, lead, _fmt_date(ready))
                 )
         return ready
 
     po_info = po_map.get(mid, {"future": [], "expired_qty": 0.0})
     rem = shortage
-    po_cover_dt = today
+    po_cover_dt = base_today
     used_po = 0.0
     for pdt, pqty in po_info["future"]:
         if rem <= 1e-6:
@@ -303,8 +429,9 @@ def _calc_node_ready_date(mid, req_qty, depth, today, mat_map, all_boms_map, po_
         take = min(rem, pqty)
         rem -= take
         used_po += take
-        if pdt > po_cover_dt:
-            po_cover_dt = pdt
+        eff_pdt = work_cal.next_workday(pdt)
+        if eff_pdt > po_cover_dt:
+            po_cover_dt = eff_pdt
 
     exp_note = u""
     if po_info["expired_qty"] > 1e-6:
@@ -318,8 +445,8 @@ def _calc_node_ready_date(mid, req_qty, depth, today, mat_map, all_boms_map, po_
         return po_cover_dt
 
     eff_lead = lead if lead > 0 else 15
-    lead_note = u"%d天" % lead if lead > 0 else u"未维护(暂按15天)"
-    buy_dt = today.AddDays(eff_lead)
+    lead_note = u"%d工作日" % lead if lead > 0 else u"未维护(暂按15工作日)"
+    buy_dt = work_cal.add_workdays(today, eff_lead)
     ready = buy_dt if buy_dt > po_cover_dt else po_cover_dt
     bottlenecks.append(
         u"    - %s %s：需 %.3g，现存 %.3g，有效在途 %.3g → 需新购(%s)最早 %s 到料%s"
@@ -328,16 +455,16 @@ def _calc_node_ready_date(mid, req_qty, depth, today, mat_map, all_boms_map, po_
     return ready
 
 
-def _eval_one_bom(bom, net_fg, fg_lead, today, mat_map, all_boms_map, po_map):
+def _eval_one_bom(bom, net_fg, fg_lead, today, work_cal, mat_map, all_boms_map, po_map):
     bottlenecks = []
-    mat_ready = today
+    mat_ready = work_cal.next_workday(today)
     for cid, ratio in bom["children"]:
         cd = _calc_node_ready_date(
-            cid, net_fg * ratio, 1, today, mat_map, all_boms_map, po_map, bottlenecks
+            cid, net_fg * ratio, 1, today, work_cal, mat_map, all_boms_map, po_map, bottlenecks
         )
         if cd > mat_ready:
             mat_ready = cd
-    earliest = mat_ready.AddDays(fg_lead)
+    earliest = work_cal.add_workdays(mat_ready, fg_lead)
     return {
         "bom_id": bom["bom_id"],
         "bom_no": bom["bom_no"],
@@ -410,7 +537,16 @@ def BarItemClick(e):
         po_map = _load_open_pos(this.Context, all_mat_ids)
 
         today = DateTime.Today
-        lines_out = [u"【销售订单 %s 交期正排试算（基准日：%s）】" % (bill_no, _fmt_date(today))]
+        work_cal = _load_work_calendar(this.Context, org_id, today)
+        cal_hint = (
+            u"已按金蝶工作日历排除周日及节假日"
+            if work_cal.use_k3
+            else u"已按工作日历排除周日及2027法定节假日（金蝶日历暂未维护休息日，已启用内置兜底）"
+        )
+        lines_out = [
+            u"【销售订单 %s 交期正排试算（基准日：%s）】" % (bill_no, _fmt_date(today)),
+            u"※ %s" % cal_hint,
+        ]
 
         for seq, mid, qty, deliv_dt, row_bom_id in so_lines:
             m = mat_map.get(mid)
@@ -419,15 +555,21 @@ def BarItemClick(e):
             lines_out.append(u"\n第 %d 行：%s（%s）× %.4g | 客户要货：%s" % (seq, m["number"], m["name"], qty, _fmt_date(deliv_dt)))
 
             if m["erpcls"] == u"1":
-                lines_out.append(
-                    u"  • 属性：外购成品（现存 %.4g，采购周期 %d 天）→ 不占车间产能"
-                    % (m["mrp_stk"], m["lead"])
-                )
+                if m["mrp_stk"] + 1e-6 >= qty:
+                    lines_out.append(
+                        u"  • ✅ 成品/原材料仓现存 %.4g ≥ 需求 %.4g（外购成品/芯片，可直接现货发运，不占车间产能）"
+                        % (m["mrp_stk"], qty)
+                    )
+                else:
+                    lines_out.append(
+                        u"  • 属性：外购成品/芯片（成品/原材料仓现存 %.4g，采购周期 %d 工作日）→ 不占车间产能"
+                        % (m["mrp_stk"], m["lead"])
+                    )
                 continue
 
             if m["fg_stk"] + 1e-6 >= qty:
                 lines_out.append(
-                    u"  • ✅ 成品仓现存 %.4g ≥ 需求 %.4g（若丝印/批号匹配可直接现货直发）"
+                    u"  • ✅ 成品/原材料仓现存 %.4g ≥ 需求 %.4g（若丝印/批号匹配可直接现货直发）"
                     % (m["fg_stk"], qty)
                 )
                 continue
@@ -437,8 +579,8 @@ def BarItemClick(e):
             boms = all_boms_map.get(mid, [])
 
             if not boms:
-                earliest = today.AddDays(fg_lead)
-                lines_out.append(u"  • ⚠️ 未查到已审核有效 BOM，仅按成品封测 %d 天估算 → %s %s" % (fg_lead, _fmt_date(earliest), _fmt_verdict(earliest, deliv_dt)))
+                earliest = work_cal.add_workdays(today, fg_lead)
+                lines_out.append(u"  • ⚠️ 未查到已审核有效 BOM，仅按成品封测 %d 工作日估算 → %s %s" % (fg_lead, _fmt_date(earliest), _fmt_verdict(earliest, deliv_dt)))
                 continue
 
             # 挑选要展示的 BOM（最多 MAX_BOMS_SHOW 个，确保订单当前指定的 row_bom_id 必在其中）
@@ -449,7 +591,7 @@ def BarItemClick(e):
                         cand_boms.append(b)
                         break
 
-            evals = [_eval_one_bom(b, net_fg, fg_lead, today, mat_map, all_boms_map, po_map) for b in cand_boms]
+            evals = [_eval_one_bom(b, net_fg, fg_lead, today, work_cal, mat_map, all_boms_map, po_map) for b in cand_boms]
             # 按最早可交日期升序排序，同日优先订单当前版
             evals.sort(key=lambda x: (x["earliest"], 0 if x["bom_id"] == row_bom_id else 1))
 
@@ -458,7 +600,7 @@ def BarItemClick(e):
                 bdesc = u"%s（%s）" % (ev["bom_no"], ev["bom_name"]) if ev["bom_name"] else ev["bom_no"]
                 lines_out.append(u"  • 采用 BOM：%s" % bdesc)
                 lines_out.append(u"  • 最早可交日期：%s  %s" % (_fmt_date(ev["earliest"]), _fmt_verdict(ev["earliest"], deliv_dt)))
-                lines_out.append(u"  • 拆解：成品现存 %.4g，需排产 %.4g；最晚齐料 %s + 封测 %d 天" % (m["fg_stk"], net_fg, _fmt_date(ev["mat_ready"]), fg_lead))
+                lines_out.append(u"  • 拆解：成品/原材料仓现存 %.4g，需排产/加工 %.4g；最晚齐料 %s + 封测/加工 %d 工作日" % (m["fg_stk"], net_fg, _fmt_date(ev["mat_ready"]), fg_lead))
                 if ev["bottlenecks"]:
                     lines_out.append(u"  • 缺料/关键路径：")
                     lines_out.extend(ev["bottlenecks"])
@@ -466,7 +608,7 @@ def BarItemClick(e):
                     lines_out.append(u"  • ✅ 全部主辅材现存齐套，今日即可开工！")
             else:
                 extra_note = u"（仅展示最新 %d 版）" % len(evals) if len(boms) > len(evals) else u""
-                lines_out.append(u"  ⚠️ 该料共有 %d 个有效 BOM%s，按最快交期逐版正排对比（封测周期 %d 天）：" % (len(boms), extra_note, fg_lead))
+                lines_out.append(u"  ⚠️ 该料共有 %d 个有效 BOM%s，按最快交期逐版正排对比（封测周期 %d 工作日）：" % (len(boms), extra_note, fg_lead))
                 best = evals[0]
                 for idx, ev in enumerate(evals, 1):
                     tag = u"[订单当前]" if ev["bom_id"] == row_bom_id else u"[备选]"
@@ -493,3 +635,46 @@ def BarItemClick(e):
         this.View.ShowMessage(u"\n".join(lines_out))
     except Exception as ex:
         this.View.ShowMessage(u"交期试算执行异常：" + _norm(ex))
+
+
+def AfterBindData(e):
+    """审核中 (B) 且停在「交期评审」(节点33) 时，自动解锁 PMC建议交期(F_UNW_Date_re5) 与保存按钮。"""
+    try:
+        doc_status = _norm(this.View.Model.GetValue("FDocumentStatus"))
+        if doc_status != u"B":
+            return
+        bill_id = int(this.View.Model.DataObject["Id"] or 0)
+        if bill_id <= 0:
+            return
+        sql = (
+            "SELECT TOP 1 a.FACTIVITYID "
+            "FROM T_WF_PIBIMAP m "
+            "JOIN T_WF_PROCINST p ON p.FPROCINSTID = m.FPROCINSTID "
+            "JOIN T_WF_ACTINST a ON a.FPROCINSTID = p.FPROCINSTID "
+            "WHERE m.FOBJECTTYPEID = 'SAL_SaleOrder' "
+            "  AND m.FKEYVALUE = '%d' "
+            "  AND p.FSTATUS = 2 "
+            "  AND a.FSTATUS = 2 "
+            "  AND a.FACTIVITYID = 33" % bill_id
+        )
+        ds = DBServiceHelper.ExecuteDataSet(this.Context, sql)
+        if ds is None or ds.Tables.Count == 0 or ds.Tables[0].Rows.Count == 0:
+            return
+        for fkey in ("F_UNW_Date_re5",):
+            try:
+                this.View.StyleManager.SetEnabled(fkey, "", True)
+            except:
+                pass
+            try:
+                ctrl = this.View.GetControl(fkey)
+                if ctrl is not None:
+                    ctrl.Enabled = True
+            except:
+                pass
+        try:
+            this.View.GetMainBarItem("tbSave").Enabled = True
+            this.View.GetMainBarItem("tbSave").Visible = True
+        except:
+            pass
+    except:
+        pass

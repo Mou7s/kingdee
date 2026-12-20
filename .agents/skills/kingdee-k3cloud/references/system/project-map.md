@@ -64,8 +64,10 @@ kingdee/
 |------|------|------|
 | `scripts/tools/rebuild_gl_missing_balance_rows.js` | Bun 运维脚本 | 总账余额表（`T_GL_BALANCE`）缺失余额行补算与前后期衔接校验（默认只读，`--apply` 写入） |
 | `scripts/tools/repair_outstock_missing_entries.js` | Bun 运维脚本 | 销售出库单主表分录缺失按库存流水与 `_F` 财务行重建修复（默认 dry-run，`--apply` 写入） |
-| `scripts/tools/sal_order_delivery_sim.py` | BOSIDE 表单插件 | 销售订单「交期试算」一键正排 v2（纯只读，支持多 BOM 逐版并行正排对比） |
-| `scripts/tools/sal_order_spot_ship_guard.py` | BOSIDE 服务插件 | 销售订单「是否现货直发」提交防呆校验 v2（扣减近 14 天发货通知单及未下推现货直发订单占用） |
+| `scripts/tools/sal_order_delivery_sim.py` | BOSIDE 表单插件 | 销售订单「交期试算」一键正排 v3（纯只读，支持多 BOM 逐版并行正排对比 + 工厂工作日历，金蝶日历为空时兜底跳过周日与 2027 法定节假日；`AfterBindData` 在审核中且节点 33 时解锁 PMC建议交期与保存按钮） |
+| `scripts/tools/sal_order_spot_ship_guard.py` | BOSIDE 服务插件 | 销售订单「是否现货直发」提交防呆校验 v3（可售仓扩至成品仓 CTK10/11/12/13/20 + 半成品仓 CTK09 + 原材料/芯片仓 CTK01/02/08/CK003，扣减近 14 天发货通知单及未下推现货直发订单占用） |
+| `scripts/tools/sal_order_date_change_tracker.py` | BOSIDE 服务插件 | 销售订单「PMC建议交期」改期标记感知（Save 挂载；草稿保存清零建议交期与 `F_UNW_ISDATECHANGED`，审核中保存则按是否填了不同于要货日期的建议交期置位） |
+| `scripts/tools/sal_order_pmc_date_apply.py` | BOSIDE 服务插件 | 销售订单审核时原子应用 PMC 建议交期（Audit 挂载，在审核事务内把 `F_UNW_Date_re5` 回写要货日期与交货计划） |
 | `scripts/tools/prd_mo_block_spot_ship_so.py` | BOSIDE 服务插件 | 生产订单保存防呆：拦截关联「是否现货直发=是」销售订单生成生产订单 |
 | `scripts/tools/sal_order_default_packtype.py` | BOSIDE 表单插件 | 销售订单默认包装方式自动带出插件 |
 | `scripts/tools/sync_so_note_to_mo_sfc.py` | BOSIDE 服务插件 | 销售订单明细备注跨单同步至关联生产订单与工序计划 |
