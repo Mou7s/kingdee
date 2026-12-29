@@ -27,6 +27,7 @@
 *.dump
 *.log
 *.jsonl
+*.jsonl.lock
 .DS_Store
 Thumbs.db
 
