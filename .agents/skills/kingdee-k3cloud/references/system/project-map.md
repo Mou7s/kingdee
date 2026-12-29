@@ -20,10 +20,12 @@ kingdee/
 ├── k3cloud.js / k3_utils.js  # WebAPI client + DB constants / 基础工具（根级兼容入口）
 ├── login_k3cloud.js          # connectivity smoke test
 ├── lib/k3/                   # 新脚本优先使用的统一导入面
-│   ├── index.js              # 统一导出 K3CloudWebAPI、K3_DB_*、FORMS、状态枚举与工具函数
+│   ├── index.js              # 统一导出 K3CloudWebAPI、connectK3Db、K3_DB_*、FORMS、状态枚举与工具函数
+│   ├── db.js                 # SQL Server 连接封装（内网 → OpenP2P → 外网自动回退）
 │   ├── forms.js              # 常用业务对象 FormId 常量
 │   └── status.js             # 单据/工序/业务状态枚举映射
 ├── scripts/
+│   ├── boside/               # BOSIDE 专项插件套件与挂载文档（按功能分目录，纳入 Git）
 │   ├── tools/                # 稳定可复用的 CLI 与辅助工具（纳入 Git）
 │   ├── tests/                # 本地安全与技能合规测试（不连接账套，纳入 Git）
 │   ├── cases/                # 固定单号、固定期间与历史修复脚本（本地保留，gitignore）
@@ -72,6 +74,13 @@ kingdee/
 | `scripts/tools/sal_order_default_packtype.py` | BOSIDE 表单插件 | 销售订单默认包装方式自动带出插件 |
 | `scripts/tools/sync_so_note_to_mo_sfc.py` | BOSIDE 服务插件 | 销售订单明细备注跨单同步至关联生产订单与工序计划 |
 | `scripts/tools/operation_pick_page_guard.py` | BOSIDE 列表插件 | 工序领料平台整页误全选防呆保护 |
+| `scripts/boside/prd_mo_smart_split/` | BOSIDE 表单+服务插件 | 生产订单一键智能拆单（`prd_mo_smart_split_form_plugin.py`）与 Submit 30% 小尾数硬拦截（`prd_mo_tail_submit_validator.py`），配置读取辅助资料 `MO_PKG_SPLIT`，挂载步骤见同目录 `README.md` |
+| `scripts/tools/setup_mo_pkg_split_assistant.js` | Bun 运维脚本 | 初始化/维护辅助资料类别 `MO_PKG_SPLIT`（封装拆单标准，含 17 条封装标准整批与红线；默认 dry-run，`--apply` 执行） |
+| `scripts/tools/pur_po_require_req_guard.py` | BOSIDE 服务插件 | 采购订单强制关联已审核采购申请单防呆（Save/Submit/Audit 挂载，仅对限制角色生效，拦截无源单、换料与超量采购） |
+| `scripts/tools/pur_req_forbid_creator_guard.py` | BOSIDE 服务插件 | 采购申请单禁止受控角色创建/修改/提交/审核双保险拦截（Save/Submit/Audit 挂载） |
+| `scripts/tools/setup_po_req_guard_role.js` | Bun 运维脚本 | 创建/绑定「限制_仅按申购单采购」角色并刷新受影响用户权限缓存（默认 dry-run，`--apply` 执行） |
+| `scripts/tools/export_phase2_outer_pkg_baseline.js` | Bun 只读报表 | 导出二期 A 类通用外包材（204/205/208/209/211）6 个月领用单耗基准表 Excel（纯 WebAPI 只读查询） |
+| `scripts/tools/report_bclass_aux_variance.js` | Bun 只读报表 | 导出 B 类辅料月度及近 3 月滚动累计节超报表 Excel（`--month=YYYY-MM`，纯 WebAPI 只读查询） |
 
 ## Client API surface (`lib/k3/index.js` / `k3cloud.js`)
 

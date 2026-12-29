@@ -288,6 +288,13 @@ Nitro 路由中的 `getAuthSession` + `hasPermission` 只证明“谁能调用�
     3. **禁止替业务做规则假设**：单据级过滤字段（销售员、跟单员、制单人等）与组织业务模式强相关，必须由用户明确指定，不得凭空代设。
 - 证据与脚本：`scripts/scratch/2026-10/apply-sales-forms-data-rules.js`、`scripts/scratch/2026-10/revert-sales-forms-data-rules.js`、`scripts/scratch/2026-10/check-before-states.js`、`scripts/scratch/2026-10/check-gendan.js`、`output/perm-revert-*-before/save/after.json`。
 
+### 跟单员2（F_ADKB_Base_83g）与销售订单保存客户范围联动（2026-12-21）
+
+- 东莞账套客户主档第三个跟单字段「跟单员2」`F_ADKB_Base_83g` 已纳入客户查看规则 `FOLLOW_CUSTOMER_UNION_V1`（`6ad1dacd4b5a62`，角色 666737 跟单 / 855125 OEM跟单 的 BD_Customer BOS_VIEW），但这两个角色在 `SAL_SaleOrder` 的 `FEntityBaseDataPer`（基础资料联动）仍挂旧规则 `SJGLYHSQ`（`5fe586b214b2c2`，只比较 FSELLER / F_UNW_Base_kyb / F_UNW_Base_kyb_w5c，不含跟单员2）。仅在客户主档把某个空位设为跟单员2，该账号能在客户列表看到客户、也有销售订单新增/保存功能权限，但保存销售订单时客户范围校验仍不通过。
+- 2026-12-21 案例：东莞通科 `TK4452` 徐金婷（员工 YG00090/FID 986068，角色含 855125 OEM跟单）被设为 `CTK000030` 常州广达的跟单员2（跟单员=张怡、跟单员1=陈秋伶、销售员=刘栋梁），仍反馈无销售订单保存权限。按用户选定方案，仅将角色 855125 在 `SAL_SaleOrder` 的联动分录 `6ad2dd6e4c0c38`（BD_Customer）的 `FDataRuleID` 由 `5fe586b214b2c2` 改为已含 `F_ADKB_Base_83g.FName`（Compare 140）的 `6ad1dacd4b5a62`，与该角色客户查看规则一致；用 `SEC_FuncPermissionInfo` Save（`FItemID`、`FRoleId:{FNumber:"OEM"}`、`FObjectTypeId:{FID:"SAL_SaleOrder"}`、保留全部 64 条 `FEntityPermission` 分录主键/状态/数据规则，`FEntityBaseDataPer:[{FEntryID, FBaseDataObjectTypeID:{FID:"BD_Customer"}, FDataRuleID:"6ad1dacd4b5a62"}]`，`NeedUpDateFields: []`、`IsVerifyBaseDataField: true`、`ValidateFlag: true`），保存后逐一 `SEC_User Save {FUserID}` 刷新该角色 4 名在用成员（林思萍、李银兰、陈秋伶、徐金婷；周雪菲/唐菲已禁用）权限缓存，再以新会话 View + SQL 双查：联动分录规则已变、64 条权限分录未变、其它角色（172802 销售员基础权限、666737 跟单）联动未变、成员角色/属性未变。脚本 `scripts/scratch/2026-12/set-oem-follow-saleorder-link-union.js`（默认 dry-run）；证据 `output/set-oem-follow-saleorder-link-union-2026-12-21.json`。**未改** 172802 销售员基础权限 的 SAL_SaleOrder 联动（仍为 SJGLYHSQ，不在本次授权范围）；如该账号改已有订单保存仍报客户范围，再另行确认。
+- 排查提醒：遇到「跟单员2 设了但保存不了单」先查 `T_SEC_FUNCPERBASEDATARULEENTRY` 对应角色/对象的规则是否含 `F_ADKB_Base_83g`，不要只看客户主档字段或销售订单功能权限 BOS_NEW/BOS_MODIFY。
+- **2026-12-22 同法修「跟单」666737**：龙露名下的 228 家客户补 `跟单员2=马智慧` 后，`666737 跟单` 在 `SAL_SaleOrder` 的 BD_Customer 联动仍是旧规则 `5fe586b214b2c2`(SJGLYHSQ)；已同 12-21 方式（保留权限头 `6a5aca2f021eae` 全部 64 条分录与原有空白联动行 `6ad050194a503b`，仅把 BD_Customer 行 `6ad1d7914b553f` 的 `FDataRuleID` 改为 `6ad1dacd4b5a62`）保存并逐一 `SEC_User Save {FUserID}` 刷新该角色 6 名在用成员（张怡、唐菲、龙露、钟雨杏、周慧琳、马智慧；樊奇已禁用未动），WebAPI/SQL 双查通过，其他角色 172802/855125 联动未变。改动时全库跟单员2 仅徐金婷(53)/王艺可(4)/林思萍(1)，均非 666737 成员，未给其他成员新增可见客户。脚本 `scripts/scratch/2026-12/set-follow-role-saleorder-link-union.js`（默认 dry-run）；证据 `output/set-follow-role-saleorder-link-union-2026-12-22.json`。未以马智慧账号登录实测页面/入单。
+
 ### 单账号权限优化与WebAPI迁移门槛（2026-10-15）
 
 - 用户明确本次仅优化刘栋梁TK01304：客户范围为本人客户；取消非销售业务写入，保留查询；后续推广另行处理。共享角色不得直接修改，需独立配置且核验完成后才替换目标账号关联。

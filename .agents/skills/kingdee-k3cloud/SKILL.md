@@ -1,7 +1,7 @@
 ---
 name: kingdee-k3cloud
 description: >-
-  验证金蝶 K3Cloud 连接、按单号查单、发现表单字段与操作元数据。用于通用查询或领域技能需要共用接口知识时；领域写入流程使用对应领域技能。
+  验证金蝶 K3Cloud 连接、按单号查单、发现表单字段、操作与套打模板元数据。用于通用查询或领域技能需要共用接口知识时；领域写入流程使用对应领域技能。
 ---
 
 # 金蝶共用查询与连接
@@ -38,7 +38,7 @@ description: >-
 
 - `references/system/bill-close-and-reopen.md` — 单据关闭/反关闭判定
 - `references/system/bill-export-excel.md` — 单据批量导出 Excel
-- `references/system/bill-operations-and-metadata.md` — 单据操作元数据
+- `references/system/bill-operations-and-metadata.md` — 单据操作及套打模板元数据
 - `references/system/community-document-fetch.md` — 金蝶社区正文、原始 HTML、插图与关联文章取证
 - `references/system/database-form-discovery.md` — `search-bill` 未命中时用只读 SQL 元数据发现表单
 - `references/system/db-structure.md` — 金蝶账套数据库结构速查

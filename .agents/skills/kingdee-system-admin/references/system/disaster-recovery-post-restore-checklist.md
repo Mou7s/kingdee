@@ -76,6 +76,10 @@
    - 除“有明细无表头”外，必须反向扫描“**有表头无明细**”，且匹配规则须同时覆盖 `*DATA` 主分录表（如 `T_PRD_PICKMTRLDATA`、`T_PRD_FEEDMTRLDATA`）、无 `*ENTRY` 结构的流转表（`T_SFC_OPERATIONTRANSFER` 及 `_A/_B/_C/_D`）以及全部 `T_*FIN` 财务子表。
    - **报表漏单排障经验**：金蝶「物料收发明细表」对采购入库、销售出库、销售退货等单据强关联 `T_*FIN`（如 `T_STK_INSTOCKFIN`、`T_SAL_OUTSTOCKFIN`、`T_SAL_RETURNSTOCKFIN`）。若即时库存与近月流水准确，但拉长起始日期查全历史流水出现负数或少算，优先排查历史单据是否缺失 `T_*FIN`。
    - **变更单继承列核查**：扩展销售订单（`T_SAL_ORDERENTRY`）等单据的自定义字段时，变更单（`T_SAL_XORDERENTRY`）会继承相同字段，须同步核查物理列，防止变更单提交报 `Invalid column name`。
+   - **销售新变更单保存后空引用（历史快照 LOB 缺失，2026-12-24 实测）**：日志若为 SAL_XORDER.MainBarItemClick.tbSplitSave，堆栈 DcJsonSerializerReaderImplement.GetAttributeValue → XSaleOrderEdit.HighlightChangedFields → AfterDoOperation，先核查操作日志是否已保存/提交成功，再核对 T_SCM_BILLCHANGEVERSIONS 的 FFORMID='SAL_SaleOrder'、FOLDFID、FVERSION、FACTIVESTATUS、FJSONDATA。灾后解码旧 ntext 可留下未解16字节 LOB 指针，导致版本行存在但 JSON SQL NULL；新变更写入正常，保存后比较上一版时失败。不要反复新建变更、反审核或绕过金额控制。收款关联超额属于另一种业务校验，须核对实际收款、未生效变更占用及本次实收，不能通过修快照抹掉占用。
+   - **优先原物理 LOB 恢复，不盲填当前 View**：在隔离机只读原勒索 MDF，用页级解码页号/槽位和 allocation 元数据定位聚簇叶，验证页号、文件号、所属表/LOB allocation、槽位、FID、原业务FID、表单、版本和单号。对本次已验证的非压缩旧 ntext 布局，变长外置16字节指针包括8字节时间戳/LOB标识+4字节页号+2字节文件号+2字节槽位。LOB root 类型5从记录偏移24读取12字节子指针，类型2中间层从20读取16字节子指针及累计长度，类型3叶节点从14读取记录长度减14的数据；层层核对同一LOB标识、对象、累计字节、槽位、无循环且页头有效，UTF-16LE严格解码，完整 JSON 的原FID/单号/版本/变更原因及日期一致才作为证据。加密页可尝试只读旧MDF同页号，但必须继续核对同一LOB标识、长度与最终JSON身份；不能拼接无源内容或挂载原盘。其他页型、压缩或版本须另行验证。
+   - **实际修复与全量校验**：仅在授权范围内，用原完整JSON及SHA-256（UTF-16LE原字节）与SQL HASHBYTES、ISJSON 核对，经会话隔离临时表预演、原版本元数据前值守卫、短事务分批仅更新目标 FJSONDATA IS NULL，每批独立查哈希和版本元数据，保存前值及恢复文本。先现行开放订单及未生效变更，再完整历史；缺原页不能宣称原样恢复。对仅缺当前生效版本的开放单，依据授权、核对当前已审源单与同版本已生效变更单的物料、行ID、数量、价税金额、收款计划，按正常原生JSON实体类型、日期序列化及非默认字段回测重建当前比较基线，独立记录重建事实而不改变原版本元数据。关闭单旧版不得用当前 View 冒充。最终核查开放订单当前版与全部未生效变更的基线/草稿JSON缺失数，并由用户重开页面正常审核生效验证；未实测页面不可宣称UI一定无异常。
+   - **销售订单交货明细缺行（`T_SAL_ORDERENTRYDELIPLAN`）**：已审核销售订单通过新变更单（`SAL_XORDER`）保存时若报「第N行分录，交货明细的数量与订单明细的数量不一致」，先按 `NOT EXISTS (SELECT 1 FROM T_SAL_ORDERENTRYDELIPLAN d WHERE d.FENTRYID = e.FENTRYID)` 排查是否存在连续 `FENTRYID`/`FDETAILID` 区间整段缺行。若其余子表（`_F/_R/_E`、`ORDERFIN`、`ORDERPLAN`）完整且下游 `T_SAL_DELIVERYNOTICEENTRY_LK` 指向 `T_SAL_ORDERENTRY`，在用户授权范围后可按同批正常行口径单事务回填（`FDETAILID` 可取原空闲洞位并校验无冲突，数量/单位/交期取 `T_SAL_ORDERENTRY`，地址取表头 `FHEADLOCID`/`FRECEIVEADDRESS`），执行后做全库缺失清零与 WebAPI `View` 双重复查。
 2. **套打模板隐身排查**：
    - 若自定义套打模板在前端套打设置中消失但 `T_META_OBJECTTYPE` 中存在 `FMODELTYPEID=600` 记录，核查多语言表 `T_META_OBJECTTYPE_L` 与套打扩展表 `T_META_NOTEPRINTEXTEND` 是否缺失对应行。
 3. **标准「即时库存校对」与死配置排坑**：
@@ -113,8 +117,9 @@
      4. 先建备份表留存受影响行，再在单事务（`SET XACT_ABORT ON`）内执行合并、回填与四表去重，执行后通过数据库与 WebAPI 双重回查确认所有重叠归 `0` 且原单据可正常操作。
 4. **权限映射表重复行导致倒冲汇报大面积失败**：
    - 工序汇报审核触发自动倒冲时，若 `Cloud.log` 大量报 `dbo.@RoleId_udt1` 主键冲突，核查 `T_SEC_USERROLEMAP` 是否存在重复 `(FENTITYID, FROLEID)` 记录；备份后保留单行去重即可立刻恢复，无需重启 IIS。
-5. **编码规则死灰复燃导致生产订单无法开工（`MoToRelease`）**：
+5. **编码规则死灰复燃导致生产订单无法开工（`MoToRelease`）及号池表缺失（`Invalid object name 'T_*_N<sfx>'`）**：
    - 合并旧基准库可能复活历史已删的 `T_BAS_BILLCODERULEENTRY` 规则行，导致自动生成工序计划单号时流水撞号；核查同一单据编码规则下是否出现重复/历史规则行与冲突流水计数器，备份清理后同步核查 `Z_SFC_OPTRPTENTRY_A/B/C` 等相关序列。
+   - **编码规则号池表缺失（如 `FA_CARD` 新增/选类别报 `Invalid object name 'T_FA_CARD_N046'`）**：部分启用自动编码/断号补号的编码规则（`T_BAS_BILLCODERULE` 中 `FISAUTOBILLNO='1'` 或 `FISREPAIRBILLNO='1'`）在运行时会读写以规则尾 3 位命名的占用/断号池表 `T_<表>_N<sfx>` 及对应自增表 `Z_<表>_N<sfx>`。若仅存在 `Z_*_N<sfx>` 或仅存在规则记录而 `T_*_N<sfx>` 缺失，打开单据或选择关联基础资料时会直接中断报错并干扰字段携带。排查时用全库只读对比 `Z_*_N[0-9A-F]{3}` ↔ `T_*_N[0-9A-F]{3}` 及 `T_BAS_BILLCODERULE`（`FISAUTOBILLNO='1' OR FISREPAIRBILLNO='1'`）尾 3 位；经明确授权后，严格参照同单据现有正常池表（如 `T_FA_CARD_N0E2` / `T_FA_CARD_ND83`，12 列 + 10 默认值 + `PK_` + `IDX_*CODE` + `IDX_*NO`）在事务内补建空表，并核对列定义、默认约束、索引与行数均为预期。
 6. **不限日期全库未结案在制单主子表巡检**：
    - 除近两月外，跨月在制老单（`T_PRD_MOENTRY_A.FSTATUS IN (2, 3, 4, 5)`）需全量核查 `T_PRD_MOENTRY`（注意 `FCOSTRATE = 100`、`FMTONO = ''`）、`T_PRD_MOENTRY_Q` 以及 `T_SFC_OPERPLANNING/_A/SEQ/DETAIL/_A/_B/_C/_D` 完整度。
 7. **成本计算单直接材料为 0 与「基本生产成本中心费用未分配完成」**：
@@ -147,7 +152,9 @@
    - **重建口径防踩坑（需授权 + 默认 dry-run + 事务行数守卫）**：
      - **销售出库 `_F` 财务子表**：原币价税合计以已审核下游 `T_AR_RECEIVABLEENTRY` 为主数据源并与 `T_SAL_OUTSTOCKFIN` 交叉校验；**外币单关键口径**——`FCOSTPRICE` 与 `FCOSTAMOUNT_LC` 存**本位币**，而 `FCOSTAMOUNT` 与 `FSALCOSTPRICE` 必须存**原币**（`ROUND(seqh.FAMOUNT / fin.FEXCHANGERATE, 2)` 及原币单价），切勿将本位币误填入原币成本列。
      - **直接调拨主明细 `T_STK_STKTRANSFERINENTRY` 丢行**：在确认目标表 0 触发器、**严禁修改 `T_STK_INVENTORY`** 且恢复前**禁止执行即时库存重算**的前提下，可通过 `T_STK_INVENTORYLOG` 成对调出/调入日志关联 `T_STK_INVENTORY` 与残余子表 `_R/_E/_T/_C/_LK` 精准重建，补齐后《物料收发明细表》与单据 `View` 同步恢复。
-     - **不可猜测红线**：若主表/主明细同时缺失导致无汇总源（如同时缺主明细的 `T_AP_PAYABLEFIN`），必须跳过，严禁填 `0` 或伪造业务单据。
+     - **不可猜测红线**：若主表/主明细同时缺失且没有独立可核对的原始交易金额、主键、状态或下游证据，必须跳过，严禁填 `0` 或伪造业务单据。原物理页丢失并不当然排除有证据的业务重建；须逐字段区分原始、推导与不可证明字段。
+     - **暂估应付原蓝单头与主明细同时缺损（2026-12-24 实测）**：仅限已证实历史灾损且 `FSETACCOUNTTYPE='2'`，先从残存 `T_AP_PAYABLEENTRY_O`、原上下游 `T_AP_PAYABLE_LK`、原付款计划备份及核销日志找回原FID、分录ID、日期、金额与状态。红冲表头/分录必须以原单号后缀、`FSRCROWID` 与原FID分别核对，不能把红冲当原蓝单；用同来源类型的完好蓝红对照回测字段符号/复制规则。原蓝历史含税、未税及数量须同原链接、红字取反逐行闭合；`FBUYIVQTY/FBUYIVBASICQTY/FIVALLAMOUNTFOR` 应按实际有效财务应付下游分录与原蓝链接重建，不能取红冲金额或当前已改价的上游。验证 FIN 键与供应商子表原键及财务金额、付款计划原键、表头附属字段；未核销且已被财务草稿引用的原蓝单应按同类正常样本保留开放状态与原计划，不提交/审核财务应付。
+     - **原审计元数据缺失的重建边界**：只有在用户单独批准业务重建与明确恢复标记后，使用真实恢复签认人和实际恢复时间填必需的审计列，备注及独立修复台账说明原制单/修改/审核时间与人员不可恢复，保留原业务日期；不得将这类记录表述为物理原样恢复，不回填虚构历史时间或人员。可空且不可证明的原自定义文本保留未知。先用会话级临时表按实际 SQL 列类型和候选值预演（`mssql` 的 `.batch()` 创建临时表以保持事务会话可见），全量核对键冲突、原数据前值、行数与金额，再执行试点单的最小事务；试点独立数据库及 WebAPI View 成功后才分批。对业务下游、核销日志、凭证及既有子表做前后快照比较，禁止重下推、重复核销、生成凭证、反关账或直接改期间快照。最后全库查孤立主键、明细/计划/FIN/供应商/附属缺行及暂估头/明细/计划/FIN 金额一致性。
 14. **`.NET` 安全补丁冷启动卡顿、BOSIDE 枚举缓存与 SQL/IIS 零停机调优基线**：
    - **`.NET` 补丁重启后 K3Cloud 冷启动极慢**：若 IIS 已启动但首访长期卡住且任务管理器中 `MsMpEng.exe`（Windows Defender）持续高 CPU，多为实时扫描 `WebSite\bin` 下 2,000+ DLL 所致；将 `WebSite\bin` 与 `SQLData` 目录加入安全中心排除项即可立即恢复。
    - **BOSIDE 枚举新增项在扩展弹窗不显示**：即使扩展弹窗（如 `PRD_MO_BATCHSPLIT`）字段已绑定同一枚举，新增枚举值后仍需在 BOSIDE 打开对应扩展单据点击一次「保存」以刷新元数据缓存。

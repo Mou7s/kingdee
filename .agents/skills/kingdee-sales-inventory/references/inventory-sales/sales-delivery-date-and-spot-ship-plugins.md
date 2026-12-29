@@ -58,4 +58,5 @@ v3 起交期试算的提前期全部按工作日顺延（成品封测、委外�
 - 查插件是否生效：BOSIDE 销售订单扩展下对应操作/表单插件是否已粘贴保存，并用一张测试单走提交/保存/审核各触发一次，不能只看脚本存在。
 - 查改期结果：审核前后对比 `T_SAL_ORDERENTRY.F_UNW_DATE_RE5`、`T_SAL_ORDERENTRY_D.FDELIVERYDATE` 与交货计划的交期是否一致；驳回单的正式要货日期应未变。
 - 查现货直发：命中拦截时按提示物料与仓现存、两类占用复算净可直发，不要只看账面现存就断言可直发。
+- 查审批流「PMC自动审核」未自动通过（要求人工点两次「审批同意」）：核对 `T_WF_PROCDEF.FDEFINITIONXML` 流程属性三项开关——`<AutoExecuteSponsor>True</AutoExecuteSponsor>`（与发起人相同，仅作用于第一节点如绿色通道）和 `<AutoExecuteOperation>True</AutoExecuteOperation>`（关联操作节点自动执行，仅作配合开关）**不足以**触发 `33 → 48`（参与者为 `WF.PreviousApprover`）的自动审核，还必须开启 `<AutoExecute>True</AutoExecute>`（相邻节点参与人相同自动执行）。排查时按 `T_WF_APPROVALITEM.FAUTOMATIC` 核实（`1`=自动，`0`=人工），同时核对 `T_WF_PROCINST.FVERSIONID`——金蝶在途实例锁死发起时的旧版本，改流程前发起的旧单仍会走旧逻辑要求点两次，仅改后新发起的单据生效。2026-12-24 已实测新版本补开 `<AutoExecute>True</AutoExecute>` 后（未另开多人相同自动审批），`33 → 48` 即按 `FAUTOMATIC=1` 0 秒自动完成 `Audit` 并变为已审核（日志：`自动审批成功。操作编码：Audit。`）；若个别终审节点仍退回人工，先查 `FVERSIONID` 是否旧版，再查单据交互弹窗。
 - 易变信息（仓清单、法定节假日清单、日历覆盖期）复用前重新读脚本常量与金蝶日历，不沿用本文的旧口径。

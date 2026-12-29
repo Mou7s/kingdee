@@ -107,6 +107,7 @@
 
 ### 生产用料清单 (PRD_PPBOM)
 * **FormId**: `PRD_PPBOM`
+* 2026-12-22 WebAPI 对照实测：ExecuteBillQuery 的 FMaterialId 在各行重复返回父项。核对子料请按清单号 View，读取 `Result.Result.PPBomEntry[].MaterialID.Number`，按同一分录核对数量。
 * **常用查询字段**：
 
 | 字段 Key | 中文名 | 备注 |
@@ -115,8 +116,8 @@
 | `FBillNo` | 用料清单号 | |
 | `FMOBillNo` | 关联生产订单号 | |
 | `FDocumentStatus` | 单据状态 | |
-| `FMaterialId.FNumber` | 损耗/子物料编码 | |
-| `FMaterialId.FName` | 损耗/子物料名称 | |
+| `FMaterialId.FNumber` | 父项编码 | |
+| `FMaterialId.FName` | 父项名称 | |
 | `FMustQty` | 应发数量 | |
 | `FPickedQty` | 实发数量 | |
 | `FUnitId.FName` | 单位名称 | |
@@ -359,6 +360,10 @@
 ### 应收余额查询补充（2026-10-23 WebAPI实测）
 
 `AR_receivable`：列表 `FRECEIVEAMOUNT,FNORECEIVEAMOUNT` 为分录已/未结算金额；View `AP_PAYABLEENTRY` 内同名字段保留 F 前缀；表头到期日 View 属性为 `FENDDATE_H`。表头 `NOTWRITTENOFFAMOUNTFOR` 不等同分录未结算合计；列表 `FNOTWRITTENOFFAMOUNTFOR` 已验证不存在。见 `../finance/ar-settlement-match-trace.md` 的逾期交叉核对条目。
+
+## 会计科目（2026-12-22 元数据、WebAPI 查询与新增验证）
+
+- BD_Account 主键 FACCTID，编码 FNumber，名称 FName，科目表 FACCTTBLID，上级 FParentID，类别 FGroupID，方向 FDC，级次 FLevel，末级 FISDETAIL，所有币别 FAllCurrency，现金流量项目 FOCFItemID、FCFItemID。基础资料编码用 .FNumber 查询。保存顺序见 kingdee-finance 的“会计科目分层复制”。
 
 ## 利润与销售成本字段（2026-10-26 WebAPI验证）
 

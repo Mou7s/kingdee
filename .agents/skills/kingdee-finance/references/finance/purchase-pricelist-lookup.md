@@ -127,6 +127,7 @@ ORDER BY e.FEFFECTIVEDATE DESC, h.FID DESC, e.FSEQ;
 适用：用户问“采购单价能不能设上限/下限”“超价能不能拦截”。标准产品已有限价机制，先按本节取证，不要直接建议二开。复用前重新查询；以下为 2026-10-16 当天结果。
 
 - **上下限字段**：价目表分录 `PUR_PriceCategory` 的上限价/下限价，SQL 为 `T_PUR_PRICELISTENTRY.FUPPRICE/FDOWNPRICE`；订单分录 WebAPI 键为 `UpPrice/DownPrice`。元数据校验：下限不得大于上限；`FIsIncludedTax=false` 时单价须落在上下限之间。
+- **同价此前能过、现在被拦（2026-12-22 只读核对）**：本账套采购订单 executeBillQuery 直接选 UpPrice 报字段不存在。先查历史订单，再按分录主键只读核对下述财务表中的成交价、系统价和限价。历史已审核行也可能超限，不能据此推断上限刚下调或参数已变。未保存行需从限价检查明细右侧核实实际命中值。
 - **订单行是否受控取决于关联**：`T_PUR_POORDERENTRY_F.FPRICELISTENTRY` 为 0 表示未关联价目表，限价检查不适用于该行。`FTAXPRICE/FUPPRICE/FDOWNPRICE/FSYSPRICE` 在 `_F` 表，不在 `T_PUR_POORDERENTRY`（查错表报 `Invalid column name`）。
 - **校验挂载点**：以下元数据均含「采购限价控制检查」（`DoNothingValidation`，TypeId 1009）：`PUR_PurchaseOrder`、`PUR_ReceiveBill`、`STK_InStock`、`PUR_MRB`、`PUR_Contract`、`SCP_Contract`、`PUR_Requisition`。
 - **强度参数**：`PUR_SystemParameter` 的 `LimitPriceControl`（Key `FLimitPriceControl`，EntityKey `FPriceEntity`，FieldName `FCOMBO1`，元数据默认值 1）。枚举 `462fccf2-a67a-4824-9a66-e86e5f164e79`（`T_META_FORMENUMITEM` 实测）：1 不予控制 / 2 预警提示 / 3 禁止交易 / 4 密码特批。该强度是全局设置，影响所有采购单据的保存、提交、审核，改动前须用户明确确认。

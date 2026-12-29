@@ -17,6 +17,13 @@ description: >-
 
 核对订单至出库的上下游及库存完整维度。客户解冻只适用 AGENTS.md 明确限定的字段与范围，必须唯一对象、事务前值守卫及数据库/WebAPI 独立复查。
 
+### 流程单尾盘、余盘补做其他入库
+
+- 按照片编号分别记录手写工号、红签、白标、分档、测试栏整盘与尾数。白标标准盘量不能直接当实收量。区分重拍、同工号不同档和合盘，核对实收单位、不良数是否已扣。冲突未解的行单列待确认。
+- 用工序计划关联生产订单分录，核对物料、丝印、完工状态和原生产入库明细。按工序计划号和生产订单号分别查其他入库分录备注，核实日期、仓库、数量及状态。原入库尾数相同需核实是否重复，不良品仓同订单记录需分开追溯。
+- 按实物流向核实仓库、仓位、批号和单位，交叉检查当前物料档案与同类单据。授权范围内先预演，保存后逐行核对数量、库存维度及追溯备注。审核后按物料和库存维度汇总复查实际增量，同料多行合计比较。
+- 验证依据为 2026-12-22 流程单、生产入库、其他入库 View 与即时库存前后查询。复用时重新查数，历史仓位和审核范围不自动沿用。
+
 ## 优先阅读
 
 - `references/inventory-sales/sales-order-status-investigation.md`
@@ -51,6 +58,7 @@ description: >-
 - `references/customers/customer-shortname-scheme.md` — 客户简称命名口径
 - `references/customers/customer-unfreeze-by-name.md` — 按名称解冻客户
 - `references/inventory-sales/delivery-notice-lock-readonly-probes.md` — 发货通知单锁库状态只读探针
+- `references/inventory-sales/flow-sheet-tail-misc-instock.md` — 流程单尾盘/余盘补做其他入库与已审核单错误行修正
 - `references/inventory-sales/delivery-pack-historical-backfill.md` — 新增包装类型历史补填
 - `references/inventory-sales/inventory-availability-check.md` — 发货通知单审核卡「预计可发量不足」排查
 - `references/inventory-sales/inventory-dimension-split.md` — 即时库存同物料拆行排查
@@ -63,6 +71,7 @@ description: >-
 - `references/inventory-sales/sales-delivery-date-and-spot-ship-plugins.md` — 交期试算工作日历、现货直发校验与 PMC 改期方案 X 四插件
 - `references/inventory-sales/sales-order-change-payment.md` — 销售订单收款条件变更边界
 - `references/inventory-sales/sales-order-change-price-ar-sync-block.md` — 订单变更改单价被下游应收联动条件拦截
+- `references/inventory-sales/sales-order-list-filter-scheme.md` — 销售订单列表过滤方案排查、已完结字段口径与重建
 - `references/inventory-sales/sales-order-lock.md` — 销售订单锁库
 - `references/inventory-sales/sales-order-note-length-fix.md` — 销售订单备注超长导致生产/工序计划保存失败
 - `references/inventory-sales/sales-order-outstock-ar-consistency.md` — 订单/出库/应收金额-数量一致性核对

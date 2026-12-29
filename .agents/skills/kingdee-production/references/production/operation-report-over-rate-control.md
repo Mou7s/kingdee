@@ -276,3 +276,9 @@ bun scripts/tools/check_over_report.js --ratio 1.9 --days 90 --top 100
    - 汇报单分录 `T_SFC_OPTRPTENTRY.FMONUMBER` 三种格式：11 位 `MO260917051`（85.2 万行）、8 位旧格式 `MO000154`（3.9 万行）、12 位 `MO000102-001`（0.67 万行）；无空值、第 3–8 位全为数字（0 行转不了数字），三种格式切片后都落在预期分支（旧格式流水号远小于 260917 → 判老单）。
    - **口径要提醒用户**：今天录入的汇报单挂在几周前下的订单上（2026-09-17 实测当天 1,667 条分录，订单号 ≥ `MO260917` 的 **0 条**）。按生产订单切分 = 规则对在制老单几乎不触发；要拦在制老单的重复交料只能改汇报单日期口径（`FDate.ToString('yyyy-MM-dd') >= '2026-09-17'`，日期必须 `ToString`）。
 5. **语法只能由用户在设计器点「表达式测试」确认**（本地无法验证）；让用户把报错原文发回再改，不要凭猜测反复给方案。2026-09-17 反馈：按第 3 条推荐写法实测通过（现场配置为准，文本比较备选是否可用未验证）。
+
+### WebAPI 修改 `FQuaQty` 误触「大于1.9倍」的字段顺序坑（2026-12-24 实证）
+
+- 本账套 `SFC_OperationReport` 扩展元数据（`364d23ec-0c76-4c7f-96dc-0f12f0cc8993`）同时存在：`FProcessFailQty` 的值更新规则（`FOperNumber != 10` 时自动重算 `FQuaQty = F_ZRSL - FProcessFailQty`），以及保存校验 `FQuaQty > (F_GXSL * 1.9)`（「大于1.9倍 检查是否重复汇报」）。
+- 通过 WebAPI `Save` 调小非首道工序的 `FQuaQty` 时，若在 `FEntity` / `NeedUpDateFields` 中把 `FProcessFailQty` 排在 `FQuaQty` 之后（哪怕值仍传 `0`），会触发该值更新把 `FQuaQty` 覆盖回旧的 `F_ZRSL`，进而误报「大于1.9倍」。
+- 规避：当 `FProcessFailQty` 原值已为 `0` 时不传该字段；需要清零不良时，将 `FProcessFailQty / FMaterialFailQty / FFailQty` 放在 `FQuaQty / FFinishQty` **之前**提交（并在保存后 `viewBill` 复核实际落库值）。

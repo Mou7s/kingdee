@@ -15,17 +15,21 @@ ORDER BY h.FID, e.FENTRYID;
 
 单据行状态：`FLOCKSTOCKFLAG` / `FLOCKSTOCKBASEQTY` 在 `T_SAL_DELIVERYNOTICEENTRY` 上。
 
-## 下游关联（判断反审核会不会被拦）
+## 下游销售出库关联（2026-12-22 WebAPI 与数据库复核）
 
-`T_SAL_DELIVERYNOTICEENTRY_LK` **没有 `FID` 列**，关联键是 `FSBILLID`（源单 FID）/ `FSID`：
+查发货通知下推的出库单要从目标出库分录关联表查。T_SAL_DELIVERYNOTICEENTRY_LK 记录通知的上游，不能据其空结果判断没有出库。
 
 ```sql
-DECLARE @fid INT = (SELECT FID FROM T_SAL_DELIVERYNOTICE WHERE FBILLNO = 'FHTZD056439');
-SELECT FSTABLENAME, FSBILLID, FSID, FENTRYID, FBASEUNITQTY
-FROM T_SAL_DELIVERYNOTICEENTRY_LK WHERE FSBILLID = @fid;
+SELECT e.FENTRYID, l.FENTRYID AS OutEntryId, h.FBILLNO, h.FDOCUMENTSTATUS
+FROM T_SAL_DELIVERYNOTICEENTRY e
+JOIN T_SAL_OUTSTOCKENTRY_LK l ON l.FSBILLID=e.FID AND l.FSID=e.FENTRYID
+  AND l.FSTABLENAME='T_SAL_DELIVERYNOTICEENTRY'
+LEFT JOIN T_SAL_OUTSTOCKENTRY x ON x.FENTRYID=l.FENTRYID
+LEFT JOIN T_SAL_OUTSTOCK h ON h.FID=x.FID
+WHERE e.FID=@fid;
 ```
 
-空结果 = 无下推单，反审核一般不会被下游拦。另有 `T_SAL_DELIVERYNOTICETRACE` 可交叉。
+先用出库 View 的 FEntity_Link 核对来源表和主键。实测已反审核的出库仍占用通知的 JoinOutQty，即使 SumOutQty 为零。确认未实发、无应收和退货、库存已冲回、整单均获授权后，先删出库，复核关联解除及占用释放，再反审核并删除通知。逐步回查，异常即停。最后核对订单 CanOutQty，删除通知会释放可出库量，订单仍可发货。
 
 ## 连接坑（mssql/tedious 直连 SQL Server）
 

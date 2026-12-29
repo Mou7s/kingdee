@@ -10,6 +10,7 @@
 - 6. 交付形态
 - 7. 已审核销售出库单修改编号
 - 8. 支付防重管控与 WebAPI FBillNo 必录规则
+- 9. 套打模板定位、配置核对与原始定义提取（只读）
 
 
 ## 1. 先取操作定义，不要猜 opNumber
@@ -64,6 +65,8 @@ FROM T_META_OBJECTTYPE WHERE FID='<FormId>';
 分录尤其不能照搬：`viewBill` 的分录属性名（如 `ProductEntity` / `STK_ASSEMBLYSUBITEM`）**不等于** `executeBillQuery` 的分录字段键——加不加 `F` 前缀都不是万能解，有的表单分录字段根本没有实体前缀，是平铺的（`FQty`、`FMaterialIDSETY`）。拿到 viewBill 的 keys 后仍要**逐个候选键单独跑一次** `executeBillQuery`：一个错键就中断整条查询，串在一起试会分不清是谁报的错。已实测走平铺键的表单见 `../kingdee-sales-inventory/references/inventory-sales/assembly-bill-audit.md`。
 
 另外 `FMaterialID` / `FMaterialIDSETY` 这类外键列返回**内部 ID** 而不是编码，要按批 `FMaterialID in (...)` join `BD_MATERIAL` 解码（每批 ≤400 个 ID，编码/名称/分组一起取）。
+
+**`executeBillQuery` 封装仅支持 4 个参数（2026-12-27 踩坑实证）**：`k3cloud.js` 中的 `api.executeBillQuery(formId, fieldKeys, filterString, topRowCount)` 底层固定传 `StartRow: 0`、`OrderString: ""`。若多传第 5/6 参数企图翻页或按 `FID DESC` / `FCreateDate DESC` 倒序取最新单据，参数会被静默忽略——不仅会误取建账早期旧单据导致统计结论反转，循环分页还会死循环。需要排序或翻页时，必须直接调用 `api.post("DynamicFormService.ExecuteBillQuery", { data: { FormId, FieldKeys, FilterString, OrderString, TopRowCount: 0, StartRow, Limit } })`，并先打印结果首尾日期核对时间范围。
 
 查库同理：先 `INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME='T_XXX'` 列清单，再拼 SELECT——列名猜错会打断整条语句，且 xml 列必须 CONVERT。
 
@@ -166,3 +169,26 @@ if (forbidden.test(q)) { console.error("拒绝执行：本工具只允许 SELECT
 - **防重配置主表**：`T_BOS_PREVENTDPSUBMIT`（多语言表 `T_BOS_PREVENTDPSUBMIT_L`，表单 `BOS_PreventDuplicateSubmit`），可只读核查预置规则（`FISPRESET='1'`）、校验字段（`FVALIDATEFIELD`）、为空不校验（`FNOCHECKEMPTY`）及启用/状态列。
 - **自动启用到期日配置**：`T_BAS_MODELEXTSETTINGENTRY`（`FID='687dded33750c8'`），各受控表单对应 `<FormId>.FBILLNO` 的 `FVALUE` 为 `YYYYMMDD` 生效日期。
 - **未验证边界**：`BatchSave`、`Push` 及存量局部更新（`FID > 0` 且不修改校验字段）在开启 `WebAPI必录` 后的实际拦截行为，变更前应在测试账套实测确认。
+
+## 9. 套打模板定位、配置核对与原始定义提取（只读）
+
+适用：用户问某单据的套打模板、流程单/流程卡实际模板、纸张布局或字段绑定。先确认表单 ID，不在同名模板之间凭名字认定。
+
+- 用共用 `connectK3Db` 只读核对 `T_META_OBJECTTYPE`（`FMODELTYPEID=600`、`FBASEOBJECTID=目标FormId`）、按 `FID/FLOCALEID` 连接 `T_META_OBJECTTYPE_L`（名称、2052 中文）和 `T_META_NOTEPRINTEXTEND`（启用状态、禁用标记，实测有效记录为 `FSTATUS=1, FDISABLED=0`）。核对 FID、版本、修改时间、XML 长度，多版本及同名跨表单模板分别列出。
+- 模板的 `FMODIFYDATE` 是当前元数据修改时间，不是建档时间。需追溯历史时按精确 `FOBJECTID=模板FID` 读取 `T_BAS_METADATALOG` 和 `T_BAS_METADATALOGBK`（实测字段 `FID,FOBJECTID,FTYPE,FUSERID,FCREATETIME,FEDITTYPE,FREMARK`，可按 FID 去重并关联 `T_SEC_USER.FUSERID`），保留最早/最近可查的编辑时间及次数；未经证实的操作类型不得解释成新建，日志缺失时不能推断实际首次建档或最后修改过程。
+- 实际用户套打设置：`T_BAS_USERPARAMETER` 中 `FKEY='NotePrintSetup'`、`FPARAMETEROBJID=目标FormId`，`FPARAMETERS` 的 `<Root>` 包装 JSON 数组，其中 `value` 精确匹配对应模板 FID；按配置记录统计引用，不能冒充打印张数或全局默认。若 `T_BOS_PRINTLOG` 有实测日志，按 `FOBJECTTYPEID`、`FTEMPLATEID`、日期核实；日志为空时明确未核实实际打印任务。
+- 若专用打印日志为空，仍可查 `T_BAS_OPERATELOG` 与 `T_BAS_OPERATELOGBK`：按明确的 `FDATETIME` 时间窗及 `FOBJECTTYPEID` 过滤（历史表很大，禁止无时间范围扫描），合并后按 `FID` 去重。实测工序计划有「更新打印次数」日志，其 `FDESCRIPTION` 记载原值与新值，`FINTERID` 为单据内码；按增量和唯一单据数统计，套打预览/设置不能直接当作打印。主表 `T_SFC_OPERPLANNING.FPRINTTIMES/FPRINTDATETIME` 可核对累计次数和最近打印日期，不能用于按模板分摊。操作日志若无模板 FID，可按 `FUSERID` 与当前 NotePrintSetup 的 JSON `value`、`templateValue` 精确匹配进行交叉推断，存在多模板或设置改变时不能宣称历史逐笔命中；分别报告直接配置和额外引用、配置账号数、实际操作数与推断限制。
+- 定位唯一 FID 后，只读提取 `CONVERT(nvarchar(max),FKERNELXML)`，不读取同表凭据列；模板 XML 根为 `NotePrintMetadata`，其 `Xml` 节点内嵌被转义的 XML 文本，需解包并二次解析为 `DocRoot`。保留原始外层 XML、内层文本、元数据和 SHA-256 于本地忽略的 `output/`，验证两层均可解析且内层字节不被重排。
+- 分析 `PrintInfo/PaperSetup`（纸张、方向、边距）、`Report/Page`（宽高、LayoutGrid/DataGrid），`DataSources`、`Data[@dataSource,@bindField]`、`Styles`、`DynamicField` 与 `Code`。区分固定标签、动态公式、条码和图片控件；不要执行模板脚本或输出实际业务数据。元数据提取不等于 BOS 官方可导入包，也不等于真实打印预览。
+- 多版本差异应比较实际引用样式而非样式 ID/序列化顺序（将 `styleId` 映射到 `Styles/Style` 内容），再按网格、行列 ID、合并区、控件与绑定字段比较。对 `DynamicField` 不仅比较公式，还核对是否存在实际打印控件的 `Data[@bindField]` 或 `Value[@type=dynamic]` 引用；未绑定的旧公式不等于曾打印该值。区分字段绑定变更、布局迁移、固定标签未改和图片空值占位变化，并明确未进行真实打印。
+- 工序计划的客户简称绑定 `FCustId.FShortName` 为空时，先按单据 FID 验证 WebAPI 的 `FCustId.FNumber/FShortName/FDocumentStatus`；全量 SQL 以 `T_SFC_OPERPLANNING.FCUSTID` 左联 `T_BD_CUSTOMER.FCUSTID` 与 `T_BD_CUSTOMER_L`（2052），分别统计未关联客户、失效引用、有客户但简称空、正常四类及审核状态/打印次数。再按 `FMOID/FMOENTRYID` 联 `T_PRD_MOENTRY.FID/FENTRYID`，核实 `FDCUSTID/FSALEORDERID/FSALEORDERNO` 与生产单据类型；非转单或返工等来源无客户可能是正常业务，已审核或打印也不代表必须有客户。上游当前客户不为空但计划为空须追溯变更及转换规则，不能凭当前值补写历史。固定打印值应区分公司批准的工艺标准与实际测量值，未确认字段含义前不自行更改。
+- 若 `FSALEORDERNO` 非空，不等于真实销售订单：优先看 `FSRCBILLTYPE` 和销售单号及内码双匹配（预测 `PLN_FORECAST` 也可能占用销售单号字段）。灾后重建疑似表头用同批正常计划对照，检查创建/审核/修改时间完全一致、累计打印为零、工艺资料 `F_UNW_BASE_TZK` 与附件/备注同时缺失；再查日志、工序明细及生产分录状态 `T_PRD_MOENTRY_A.FSTATUS`（4 开工、7 结算）。组合证据支持疑似恢复遗留，但不等于查到原始恢复脚本或原页。优先调查仍开工的计划；按原业务分录和实际工艺版本确认，不因同产品、同 BOM、同路线甚至同生产订单而盲目复制工艺资料（实测同批正常计划可能绑定不同工艺资料版本）。
+- 全程不改套打模板、缓存、用户设置或触发打印。需改模板时先让用户确认具体版本、字段及排版，再使用测试环境和官方设计/导入流程验证。
+
+### 套打模板退役：后台能力核实与个案删除边界
+
+- 标准 WebAPI 可用 `ExecuteBillQuery("BOS_PrintTemplate","FID,FName,FBASEOBJECTID","FBASEOBJECTID='目标FormId'",100)` 独立核对模板列表（2026-12-27 实测）。该对象底层为 `V_BOS_PRINTTEMPLATE`，其元数据未声明删除操作；不要直接向通用单据 Delete 接口猜测传参。服务器程序集公开契约存在 `IMetaDataService.Delete(Context,string,ISV)` 和 `MetaDataServiceHelper.Delete(Context,string,ISV)`，但它不是已验证对外开放的 WebAPI，不能使用未验证的开发商上下文或伪造身份。
+- 删除元数据默认仍遵守 AGENTS.md 与官方设计器流程。2026-12-27 特定旧模板清理个案中，用户明确拒绝桌面操作并单独确认 SQL 删除例外；**不构成常驻或其他对象、字段、模板的授权**。可参考[金蝶社区套打删除案例](https://vip.kingdee.com/article/532198078531553536)，但不盲用其脚本。该案通过精确 FID、所属 FormId、模型类型 600、2052 名称、版本和当前启用状态核对对象；用户 NotePrintSetup（全局文本 FID）、默认单据类型模板、移动/PDA/打印任务配置、工作流定义 XML、目标表单与扩展 XML、`T_META_OBJECTTYPEREF`、模板缓存/辅助表均未发现引用。超时或未检索的二开代码不能宣称已排除。
+- 个案中实时查证主键和关联表、检查触发器/外键；完整备份目标 `T_META_OBJECTTYPE`（XML 按原字节提取、SHA-256、两层解析验证，凭据保持不导出；确认密码字段为空）、`T_META_OBJECTTYPE_L` 与 `T_META_NOTEPRINTEXTEND` 原行和所有保留模板的版本/XML哈希，先仅只读 dry-run，再经用户本次授权执行事务。前值锁和行数守卫确保备份与目标一致，子表按准确 FID 及状态先删除、父表限定模型类型和所属表单；在同一事务校验目标三表均不存在、其余模板版本/哈希/状态完全不变后才提交，否则回滚。独立 SQL 与新登录的 WebAPI `BOS_PrintTemplate` 双回查确认模板列表；不重启 IIS、不全局清缓存、不触发打印，也不修改业务单据。真实前端打印未复测时明确保留该限制。
+
+- 有引用的旧模板不能直接删除。2026-12-27 后续个案（用户明确授权迁移并退役）发现套打设置在 `T_BAS_USERPARAMETER` 除 `FKEY='NotePrintSetup', FPARAMETEROBJID=目标FormId` 外，还存在 `FKEY=''`、`FPARAMETEROBJID` 类似 `NotePrintSetup<数字>` 的配套行。必须按全表精确旧 GUID 搜索，核对同用户、同 JSON 原文的配对关系，不能凭数字后缀猜其他表单；分别统计表单配置数、配套行数与独立账号数。迁移只替换已证实的 JSON `value` 或 `templateValue` 中目标 GUID（包括高级方案），备份完整 XML 原文，逐条守卫 FID、用户、键、表单和前值；验证替换前后解析结构除模板 GUID 外完全相同，其他设置哈希不变。旧模板仍存在时先迁移，确认全表旧 GUID 引用为零，再在同事务删除授权的旧模板定义。若 `T_META_OBJECTTYPECACHE` 有该精确 FID 的派生缓存，查主键、版本、二进制长度及哈希并备份原始字节，经同一退役授权仅清理该 FID 一行；绝不全局清缓存。提交后 SQL 与 WebAPI 独立复查、确认旧配置和旧缓存均为零，与剩余模板原版本/哈希核对；已打开客户端是否缓存旧模板需重新打开页面验证，不承诺实际打印已测。该个案授权不自动扩展到其他模板、用户或元数据。

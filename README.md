@@ -83,7 +83,7 @@ cp k3cloud.local.example.json k3cloud.local.json
 | --- | --- | --- |
 | **WebAPI 连接（必填）** | `K3_BASE_URL`、`K3_BASE_URL_INTRANET`、`K3_DBID`、`K3_USERNAME`、`K3_PASSWORD` | 金蝶外网/内网服务地址（模块加载时会自动将内网主机加入 `NO_PROXY`）、账套 ID、用户名与密码 |
 | **SQL 诊断（启动校验非空）** | `K3_DB_HOST`、`K3_DB_USER`、`K3_DB_PASS`、`K3_DB_NAME`、`K3_SQLCMD_HOST`、`K3_FS_DB` | 用于数据库只读排查、补丁核验与备份巡检；**若仅使用 WebAPI**，可先填入任意非空占位值（如 `"unused"`）以通过启动配置检查 |
-| **可选项** | `K3_LCID`、`WFS_DB_*` | 语言代码（默认 `2052`）；外部 MySQL 扩展库连接参数（仅特定对账/扩展场景需要） |
+| **可选项** | `K3_LCID`、`K3_DB_HOST_OPENP2P` / `K3_DB_PORT_OPENP2P`、`K3_DB_HOST_EXTRANET` / `K3_DB_PORT_EXTRANET`、`WFS_DB_*` | 语言代码（默认 `2052`）；SQL Server 远程 OpenP2P 与外网映射回退端点（`connectK3Db` 按内网 → OpenP2P → 外网顺序自动探测）；外部 MySQL 扩展库连接参数（仅特定对账/扩展场景需要） |
 
 ### 3. 验证连接与安全护栏
 
@@ -144,9 +144,9 @@ bun run search-bill -- MO260428041   # 3. 跨表单只读查单示例
 | --- | --- | --- |
 | **[kingdee-k3cloud](.agents/skills/kingdee-k3cloud/SKILL.md)** | 连接验证、通用查单、表单字段与操作元数据发现 | [项目约定](.agents/skills/kingdee-k3cloud/references/system/project-conventions.md) · [结构与命令地图](.agents/skills/kingdee-k3cloud/references/system/project-map.md) · [常用表单 ID](.agents/skills/kingdee-k3cloud/references/system/k3cloud-form-ids.md) · [常用字段参考](.agents/skills/kingdee-k3cloud/references/system/k3cloud-fields-reference.md) · [通用查单](.agents/skills/kingdee-k3cloud/references/system/search-bill.md) |
 | **[kingdee-materials-bom](.agents/skills/kingdee-materials-bom/SKILL.md)** | 建料、改料、晶圆蓝膜配对与 BOM 完整性核对 | [BOM 用量修改与批量更新](.agents/skills/kingdee-materials-bom/references/materials/bom-usage-and-batch-update.md) · [BOM 反审核与删除](.agents/skills/kingdee-materials-bom/references/materials/bom-unaudit-and-delete.md) |
-| **[kingdee-production](.agents/skills/kingdee-production/SKILL.md)** | 生产订单、工序计划、工序汇报及转移全链路排查 | [删除工序计划](.agents/skills/kingdee-production/references/production/delete-sfc-plan.md) · [生产订单状态机与反审核](.agents/skills/kingdee-production/references/production/mo-status-machine-and-reverse-audit.md) · [工序超报控制规格](.agents/skills/kingdee-production/references/production/operation-report-over-rate-control.md) |
+| **[kingdee-production](.agents/skills/kingdee-production/SKILL.md)** | 生产订单、工序计划、工序汇报及转移全链路排查 | [删除工序计划](.agents/skills/kingdee-production/references/production/delete-sfc-plan.md) · [生产订单状态机与反审核](.agents/skills/kingdee-production/references/production/mo-status-machine-and-reverse-audit.md) · [工序超报控制规格](.agents/skills/kingdee-production/references/production/operation-report-over-rate-control.md) · [智能拆单与尾数拦截插件指南](scripts/boside/prd_mo_smart_split/README.md) |
 | **[kingdee-procurement](.agents/skills/kingdee-procurement/SKILL.md)** | 采购、委外、受托加工业务辨别与收退料处理 | 见技能内 `references/` |
-| **[kingdee-sales-inventory](.agents/skills/kingdee-sales-inventory/SKILL.md)** | 销售链、锁库、库存维度、调拨、客户迁移与解冻 | [客户解冻](.agents/skills/kingdee-sales-inventory/references/customers/customer-unfreeze-by-name.md) · [负库存处理 SOP](.agents/skills/kingdee-sales-inventory/references/inventory-sales/negative-stock-sop.md) · [销售出库与应收一致性](.agents/skills/kingdee-sales-inventory/references/inventory-sales/sales-order-outstock-ar-consistency.md) · [销售订单变更调价同步应收阻塞](.agents/skills/kingdee-sales-inventory/references/inventory-sales/sales-order-change-price-ar-sync-block.md) · [交期试算、现货直发与 PMC 改期插件](.agents/skills/kingdee-sales-inventory/references/inventory-sales/sales-delivery-date-and-spot-ship-plugins.md) |
+| **[kingdee-sales-inventory](.agents/skills/kingdee-sales-inventory/SKILL.md)** | 销售链、锁库、库存维度、调拨、客户迁移与解冻 | [客户解冻](.agents/skills/kingdee-sales-inventory/references/customers/customer-unfreeze-by-name.md) · [负库存处理 SOP](.agents/skills/kingdee-sales-inventory/references/inventory-sales/negative-stock-sop.md) · [销售出库与应收一致性](.agents/skills/kingdee-sales-inventory/references/inventory-sales/sales-order-outstock-ar-consistency.md) · [销售订单变更调价同步应收阻塞](.agents/skills/kingdee-sales-inventory/references/inventory-sales/sales-order-change-price-ar-sync-block.md) · [交期试算、现货直发与 PMC 改期插件](.agents/skills/kingdee-sales-inventory/references/inventory-sales/sales-delivery-date-and-spot-ship-plugins.md) · [销售订单列表过滤方案排查与重建](.agents/skills/kingdee-sales-inventory/references/inventory-sales/sales-order-list-filter-scheme.md) · [流程单尾盘补其他入库](.agents/skills/kingdee-sales-inventory/references/inventory-sales/flow-sheet-tail-misc-instock.md) |
 | **[kingdee-finance](.agents/skills/kingdee-finance/SKILL.md)** | 应收应付、外发对账、跨月调价、核销与期间成本 | [总账余额表缺失行与报表差异排查](.agents/skills/kingdee-finance/references/finance/gl-balance-missing-rows-report-mismatch.md) · 其余见技能内 `references/` |
 | **[kingdee-system-admin](.agents/skills/kingdee-system-admin/SKILL.md)** | 用户权限、数据范围、补丁升级、SQL 备份与二开 | [预置基础资料 1 修改](.agents/skills/kingdee-system-admin/references/system/prebase-data-one-query-update.md) · [企业版 V9.0 补丁升级清单](.agents/skills/kingdee-system-admin/references/system/k3cloud-patch-v9-upgrade.md) · [灾备恢复后排障核查清单](.agents/skills/kingdee-system-admin/references/system/disaster-recovery-post-restore-checklist.md) |
 | **[kingdee-skill-maintenance](.agents/skills/kingdee-skill-maintenance/SKILL.md)** | 技能职责整理、参考归属、跨技能引用与选路审计 | 见技能内 `references/` |
@@ -162,6 +162,7 @@ bun run search-bill -- MO260428041   # 3. 跨表单只读查单示例
 ├── k3cloud.js / k3_utils.js  # K3 Cloud WebAPI 客户端（含安全拦截）与基础工具
 ├── lib/k3/                   # 统一导出入口、表单 ID（FORMS）与状态常量（DOC_STATUS 等）
 ├── scripts/
+│   ├── boside/               # BOSIDE 专项插件套件与挂载指南（纳入 Git）
 │   ├── tools/                # 可复用的通用 CLI 与审计工具（纳入 Git）
 │   ├── tests/                # 本地单元测试，不连真实账套（纳入 Git）
 │   ├── cases/                # 固定单号/期间的历史修复脚本（本地私有，.gitignore）
